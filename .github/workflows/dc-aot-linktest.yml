@@ -1,0 +1,64 @@
+name: dc-aot-linktest
+on:
+  push:
+    branches: [dc-aot-linktest]
+  workflow_dispatch:
+
+jobs:
+  link:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Fetch port libs
+        run: |
+          B=https://raw.githubusercontent.com/bmdhacks/PortMaster-New/bmd-deadcells-new/ports/deadcells/deadcells/libs.aarch64
+          for f in libaot_runtime.a libhl.so.1 libc_nonshared.a crt1.o crti.o crtn.o libgcc_s.so.1; do
+            curl -fsSL -o "$f" "$B/$f" || echo "skip $f"
+          done
+          ls -l
+
+      - name: Build stub object and merge
+        run: |
+          cat > stubs.c <<'EOF'
+          #define STUB(n) __attribute__((used,noinline,visibility("default"))) long n(void){return 0;}
+          STUB(chroma_init) STUB(chroma_release) STUB(chroma_setKeyboardKeysEffect)
+          STUB(chroma_setMouseEffect) STUB(chroma_setMousepadEffect) STUB(chroma_setKeypadEffect)
+          STUB(chroma_setHeadsetEffect) STUB(chroma_setLinkedEffect) STUB(discord_init)
+          STUB(discord_update_state) STUB(discord_update_largeImageKey)
+          STUB(discord_update_largeImageText) STUB(discord_update_smallImageKey)
+          STUB(discord_update_smallImageText)
+          EOF
+          gcc -O2 -c stubs.c -o hl_aot_stubs.o
+          ar r libaot_runtime.a hl_aot_stubs.o
+          ranlib libaot_runtime.a
+
+      - name: hl2llvm-shaped link (batch object -> libs -> libaot_runtime.a)
+        run: |
+          { echo '#include <stdio.h>'
+            for n in chroma_init chroma_release chroma_setKeyboardKeysEffect chroma_setMouseEffect \
+                     chroma_setMousepadEffect chroma_setKeypadEffect chroma_setHeadsetEffect \
+                     chroma_setLinkedEffect discord_init discord_update_state \
+                     discord_update_largeImageKey discord_update_largeImageText \
+                     discord_update_smallImageKey discord_update_smallImageText; do
+              echo "extern long $n(void);"
+            done
+            echo 'long hl_fun_1(void){ return'
+            for n in chroma_init chroma_release chroma_setKeyboardKeysEffect chroma_setMouseEffect \
+                     chroma_setMousepadEffect chroma_setKeypadEffect chroma_setHeadsetEffect \
+                     chroma_setLinkedEffect discord_init discord_update_state \
+                     discord_update_largeImageKey discord_update_largeImageText \
+                     discord_update_smallImageKey discord_update_smallImageText; do
+              echo " + $n()"
+            done
+            echo '; }'
+            echo 'extern long hl_fun_1(void);'
+            echo 'int main(void){ printf("sum=%ld\n", hl_fun_1()); return 0; }'
+          } > batch_1.c
+          gcc -O1 -c batch_1.c -o batch.1.o
+          ln -sf libhl.so.1 libhl.so
+          set -x
+          ld.lld -o out batch.1.o -L. -lhl -lm -lc -lpthread -ldl libaot_runtime.a \
+                 --no-undefined --allow-shlib-undefined -L/lib/aarch64-linux-gnu
+          set +x
+          file out
+          ./out
+          echo "LINK+EXEC OK"
