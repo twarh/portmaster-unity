@@ -1,0 +1,62 @@
+name: dc-aot-stubs
+on:
+  push:
+    branches: [dc-aot-stubs]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch upstream libaot_runtime.a
+        run: |
+          curl -fL -o libaot_runtime.a \
+            https://raw.githubusercontent.com/bmdhacks/PortMaster-New/bmd-deadcells-new/ports/deadcells/deadcells/libs.aarch64/libaot_runtime.a
+          ls -l libaot_runtime.a
+          sha256sum libaot_runtime.a
+
+      - name: Build stub object
+        run: |
+          gcc -O2 -c stubs/dc_aot_stubs.c -o hl_aot_stubs.o
+          file hl_aot_stubs.o
+          nm --defined-only hl_aot_stubs.o | sort
+
+      - name: Merge into archive
+        run: |
+          cp libaot_runtime.a libaot_runtime.a.orig
+          ar r libaot_runtime.a hl_aot_stubs.o
+          ranlib libaot_runtime.a
+          echo "--- defined stub symbols in archive:"
+          nm --defined-only libaot_runtime.a | grep -E ' [TtWw] (chroma|discord)_' | sort
+          echo "--- member list:"
+          ar t libaot_runtime.a
+
+      - name: Verify all 14 resolve in a real link
+        run: |
+          cat > test.c <<'EOF'
+          long chroma_init(void); long chroma_release(void);
+          long chroma_setKeyboardKeysEffect(void); long chroma_setMouseEffect(void);
+          long chroma_setMousepadEffect(void); long chroma_setKeypadEffect(void);
+          long chroma_setHeadsetEffect(void); long chroma_setLinkedEffect(void);
+          long discord_init(void); long discord_update_state(void);
+          long discord_update_largeImageKey(void); long discord_update_largeImageText(void);
+          long discord_update_smallImageKey(void); long discord_update_smallImageText(void);
+          int main(void) {
+            return (int)(chroma_init()+chroma_release()+chroma_setKeyboardKeysEffect()
+              +chroma_setMouseEffect()+chroma_setMousepadEffect()+chroma_setKeypadEffect()
+              +chroma_setHeadsetEffect()+chroma_setLinkedEffect()+discord_init()
+              +discord_update_state()+discord_update_largeImageKey()
+              +discord_update_largeImageText()+discord_update_smallImageKey()
+              +discord_update_smallImageText());
+          }
+          EOF
+          gcc -O1 -o test test.c libaot_runtime.a -Wl,--unresolved-symbols=ignore-all
+          ./test; echo "exit=$? (0 expected)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libaot_runtime-stubbed
+          path: libaot_runtime.a
+          retention-days: 7
