@@ -56,8 +56,8 @@ jobs:
           gcc -O1 -c batch_1.c -o batch.1.o
           ln -sf libhl.so.1 libhl.so
           set -x
-          ld.lld -o out batch.1.o -L. -lhl -lm -lc -lpthread -ldl libaot_runtime.a \
-                 --no-undefined --allow-shlib-undefined -L/lib/aarch64-linux-gnu
+          gcc -o out batch.1.o -L. -lhl -lm -lc -lpthread -ldl libaot_runtime.a \
+              -Wl,--no-undefined -Wl,--allow-shlib-undefined -L/lib/aarch64-linux-gnu
           set +x
           file out
           ./out
