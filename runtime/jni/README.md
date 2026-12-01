@@ -16,6 +16,7 @@ or `out/arm64/libfakejni.a` (aarch64, glibc ≤ 2.31, native gcc of the `ua-buil
 | `up_tls.c` | The system trust store as Android's Java side gives it to libunity's unitytls (2018.4+): TrustManagerFactory, X509TrustManager, Certificate/X509Certificate, KeyStore("AndroidCAStore"), over the handheld's CA bundle ([docs/plugins.md](../../docs/plugins.md#https)). |
 | `up_http.c` | `com.unity3d.player.UnityWebRequest` (2017.4 - 2018.4) and the header map libunity gives it: no network by default, real requests through the system's libcurl with `UA_HTTP=1`. |
 | `up_fmod.c` | `org.fmod.FMOD` (and `org.fmod.AudioDevice`), the Java side of FMOD Engine's Android libraries, for games whose port supplies them ([docs/plugins.md](../../docs/plugins.md#fmod)). |
+| `up_gms.c` | Google Play Games Services v2: `PlayGamesSdk.initialize` (no-op), `PlayGames.getGamesSignInClient` returning a `GamesSignInClient` whose `isAuthenticated()`/`signIn()` complete at once with `AuthenticationResult.isAuthenticated() == false`, and `Task`/`OnComplete`/`OnSuccess`/`OnFailure` listeners. A phone with no signed-in account: no player, licence or entitlement is ever reported. |
 | `include/jni.h` | AOSP `jni.h`, patched so that every function-table slot carries `JNI_ABI` (see ABI below; empty on AArch64). |
 | `test/` | Unit tests (see Tests). |
 | `build.sh`, `Makefile`, `docker/Dockerfile` | Build in docker image `ua-jni-build` (bookworm + gcc-arm-linux-gnueabihf + qemu-user), or with `ARCH=arm64` in `ua-build-arm64` (`../docker/arm64`). |

@@ -83,6 +83,7 @@ typedef struct {
 
 /* framework (up_android.c) */
 void     up_android_register(void);            /* classes, methods, constants      */
+void     up_gms_register(void);                /* Google Play Games v2 (up_gms.c)  */
 void     up_android_create_objects(void);      /* activity, display, ...  (after register) */
 /* a game's own NativeActivity Java side (up_nativeact.c; runtime/host/nativeact.c) */
 void     up_nativeact_register(void);

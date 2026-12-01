@@ -168,6 +168,12 @@ the resource map, so stripped or obfuscated names work) and aapt2's protobuf XML
   phone without them: calls through `AndroidJavaObject` to their classes fail (logged as
   `UNKNOWN class ...`), which most games survive the way they survive a phone without Play
   services.
+- Exception: Google Play Games Services v2 (`runtime/jni/up_gms.c`) is answered the way a phone
+  with no signed-in account answers it: `PlayGamesSdk.initialize` is a no-op,
+  `PlayGames.getGamesSignInClient` returns a client whose `isAuthenticated()`/`signIn()` return an
+  already-completed `Task<AuthenticationResult>` with `isAuthenticated() == false`, and the task
+  invokes the game's `OnComplete`/`OnSuccess` listener at once. Nothing reports a player, licence
+  or entitlement. Without it, a game that awaits that task (DREDGE) stalls forever.
 - Touch-first games: pads arrive as Android gamepads (Unity's Input Manager / Input System see
   them), touch only through the pointer mode (`UA_POINTER`, docs/input.md).
 - Portrait games: Unity is given the handheld's landscape window; `setRequestedOrientation` is

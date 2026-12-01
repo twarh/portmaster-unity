@@ -1,5 +1,6 @@
 /* fakejni unit test (host side: armhf, or aarch64). See Makefile `make test` / `test-qemu`. */
 #include "../fakejni.h"
+#include "../up_internal.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -49,6 +50,23 @@ static jvalue h_der_who(JNIEnv *env, jobject self, const jvalue *a, void *ud) { 
 
 static int freed;
 static void count_free(void *p) { (void)p; freed++; }
+
+/* Google Play Games v2 (up_gms.c): what the game's AndroidJavaProxy receives */
+static int gms_calls, gms_complete, gms_successful, gms_authed;
+static jobject gms_proxy_handler(JNIEnv *env, jobject proxy, jlong id, const char *method,
+                                 jobjectArray args)
+{
+    (void)proxy; (void)id;
+    if (!strcmp(method, "onComplete") && (*env)->GetArrayLength(env, args) == 1) {
+        jobject task = (*env)->GetObjectArrayElement(env, args, 0);
+        gms_calls++;
+        gms_complete = fj_call(task, "isComplete", "()Z").z;
+        gms_successful = fj_call(task, "isSuccessful", "()Z").z;
+        jobject result = fj_call(task, "getResult", "()Ljava/lang/Object;").l;
+        gms_authed = fj_call(result, "isAuthenticated", "()Z").z;
+    }
+    return NULL;
+}
 
 static void *thread_main(void *arg)
 {
@@ -236,6 +254,42 @@ int main(void)
     (*env)->ThrowNew(env, (*env)->FindClass(env, "java/io/IOException"), "io");
     CHECK((*env)->ExceptionCheck(env));
     (*env)->ExceptionClear(env);
+
+    /* Google Play Games v2, no signed-in account: a client, a completed task, false result */
+    up_gms_register();
+    fj_set_proxy_handler(gms_proxy_handler);
+    jclass gms_pg = (*env)->FindClass(env, "com/google/android/gms/games/PlayGames");
+    jclass gms_sdk = (*env)->FindClass(env, "com/google/android/gms/games/PlayGamesSdk");
+    jclass gms_act = (*env)->FindClass(env, "com/unity3d/player/UnityPlayerActivity");
+    jobject activity = fj_new(gms_act, NULL, NULL);
+    jmethodID gms_init = (*env)->GetStaticMethodID(env, gms_sdk, "initialize", "(Lcom/unity3d/player/UnityPlayerActivity;)V");
+    CHECK(gms_init != NULL);
+    (*env)->CallStaticVoidMethod(env, gms_sdk, gms_init, activity);
+    jmethodID gms_get = (*env)->GetStaticMethodID(env, gms_pg, "getGamesSignInClient",
+                                                 "(Lcom/unity3d/player/UnityPlayerActivity;)Ljava/lang/Object;");
+    CHECK(gms_get != NULL);
+    jobject client = (*env)->CallStaticObjectMethod(env, gms_pg, gms_get, activity);
+    CHECK(client != NULL);                                  /* never null: the sign-in await completes */
+    jclass gms_client_cls = (*env)->GetObjectClass(env, client);
+    jmethodID gms_isauth = (*env)->GetMethodID(env, gms_client_cls, "isAuthenticated", "()Ljava/lang/Object;");
+    jobject task = (*env)->CallObjectMethod(env, client, gms_isauth);
+    CHECK(task != NULL);
+    jobjectArray ifaces = (*env)->NewObjectArray(env, 1, (*env)->FindClass(env, "java/lang/Class"), NULL);
+    (*env)->SetObjectArrayElement(env, ifaces, 0,
+                                  (*env)->FindClass(env, "com/google/android/gms/tasks/OnCompleteListener"));
+    jobject gms_proxy = fj_new_proxy(FJ_PROXY_REFLECTION, 7, ifaces);
+    jmethodID gms_addc = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, task), "addOnCompleteListener",
+                                             "(Lcom/google/android/gms/tasks/OnCompleteListener;)V");
+    (*env)->CallVoidMethod(env, task, gms_addc, gms_proxy);
+    CHECK(gms_calls == 1 && gms_complete && gms_successful && !gms_authed);
+    /* signIn answers the same; the Object-returning overload hands the task back */
+    gms_calls = 0;
+    jmethodID gms_signin = (*env)->GetMethodID(env, gms_client_cls, "signIn", "()Ljava/lang/Object;");
+    jobject task2 = (*env)->CallObjectMethod(env, client, gms_signin);
+    jmethodID gms_addc2 = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, task2), "addOnCompleteListener",
+                                              "(Lcom/google/android/gms/tasks/OnCompleteListener;)Ljava/lang/Object;");
+    CHECK((*env)->CallObjectMethod(env, task2, gms_addc2, gms_proxy) == task2);
+    CHECK(gms_calls == 1 && !gms_authed);
 
     /* Class / Object built-ins */
     jmethodID gn = (*env)->GetMethodID(env, (*env)->FindClass(env, "java/lang/Class"), "getName", "()Ljava/lang/String;");

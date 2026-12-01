@@ -1977,6 +1977,7 @@ void up_android_register(void)
     up_unity6_register();         /* Unity 2023.1+ (up_unity6.c) */
     up_legacy_register();         /* Unity 5.6 - 2017.2 (up_legacy.c) */
     up_nativeact_register();      /* a game's own NativeActivity (up_nativeact.c; harmless here) */
+    up_gms_register();            /* Google Play Games v2, no signed-in account (up_gms.c) */
 }
 
 void up_android_create_objects(void)
