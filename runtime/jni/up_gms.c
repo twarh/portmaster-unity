@@ -104,15 +104,15 @@ void up_gms_register(void)
     /* PlayGamesSdk.initialize(Context|Activity) */
     SM(GMS "PlayGamesSdk", "initialize", "(Landroid/content/Context;)V", gms_void);
     SM(GMS "PlayGamesSdk", "initialize", "(Landroid/app/Activity;)V", gms_void);
-    SM(GMS "PlayGamesSdk", "initialize", ACT "V", gms_void);
+    SM(GMS "PlayGamesSdk", "initialize", "(" ACT ")V", gms_void);
 
     /* PlayGames.getGamesSignInClient(Context|Activity). The handed-in Activity is our
        UnityPlayerActivity, so that is the parameter type Unity's ReflectionHelper asks for
        (and it asks for the return type as Object when the managed variable is AndroidJavaObject). */
     SM(GMS "PlayGames", "getGamesSignInClient", "(Landroid/content/Context;)L" GMS "GamesSignInClient;", gms_sign_in_client);
     SM(GMS "PlayGames", "getGamesSignInClient", "(Landroid/app/Activity;)L" GMS "GamesSignInClient;", gms_sign_in_client);
-    SM(GMS "PlayGames", "getGamesSignInClient", ACT "L" GMS "GamesSignInClient;", gms_sign_in_client);
-    SM(GMS "PlayGames", "getGamesSignInClient", ACT "Ljava/lang/Object;", gms_sign_in_client);
+    SM(GMS "PlayGames", "getGamesSignInClient", "(" ACT ")L" GMS "GamesSignInClient;", gms_sign_in_client);
+    SM(GMS "PlayGames", "getGamesSignInClient", "(" ACT ")Ljava/lang/Object;", gms_sign_in_client);
 
     /* GamesSignInClient: both queries answer an already-completed, unsuccessful sign-in */
     M(GMS "GamesSignInClient", "isAuthenticated", "()L" TASKS "Task;", gms_auth_task);
