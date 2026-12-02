@@ -20,6 +20,14 @@
 // FMOD: Unity's StreamingAssets path is "jar:file://<apk or obb>!/assets" on Android, which FMOD's
 // file system cannot open; the wrappers below give FMOD the file on disk (android-data puts the
 // banks beside the APK, in assets/).
+//
+// A game that takes the StreamingAssets path for a URL loads each bank with
+// FMOD_Studio_System_LoadBankMemory instead: FMOD's Unity integration downloads the bank into a
+// managed byte[] and hands FMOD the bytes with LOAD_MEMORY, which keeps a second copy of the whole
+// bank (metadata and all sample data) for every bank at once. A bank replaced by a stub (a port
+// tool: "PMSTUB01" + its path under the game dir, see docs) is loaded from the file instead:
+// LoadBankFile reads the metadata now and the sample data as it is used, and the managed copy
+// never exists. The real bank sits beside the APK, in assets/.
 #include "plugins.h"
 #include "wwise.h"
 #ifndef UA_NO_STEAMSTUB
@@ -453,6 +461,35 @@ static SO_ABI int w_loadbank(void *sys, const char *name, unsigned flags, void *
     char b[PATH_MAX];
     return r_loadbank(sys, fmod_path("bank", name, b, sizeof b), flags, bank);
 }
+
+// FMOD_Studio_System_LoadBankMemory(system, buffer, length, mode, flags, bank*): a stub bank (see
+// the top of the file) becomes LoadBankFile of the real file in the game dir. LoadBankFile is
+// resolved here because a game on the memory path never asks for it itself.
+#define BANK_STUB "PMSTUB01"
+typedef int (*loadbankmem_fn)(void *, const char *, int, unsigned, unsigned, void **);
+static loadbankmem_fn r_loadbankmem;
+static SO_ABI int w_loadbankmem(void *sys, const char *buf, int len, unsigned mode, unsigned flags, void **bank)
+{
+    if (buf && len > (int)sizeof BANK_STUB - 1 && !memcmp(buf, BANK_STUB, sizeof BANK_STUB - 1)) {
+        char b[PATH_MAX];
+        snprintf(b, sizeof b, "%s/%.*s", g_root, len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1);
+        loadbank_fn lb = r_loadbank;
+        if (!lb) {
+            void *p = dlsym(RTLD_DEFAULT, "FMOD_Studio_System_LoadBankFile");
+            if (!p) {
+                char s[PATH_MAX];
+                snprintf(s, sizeof s, "%s/libfmodstudio.so", g_libdir);
+                void *h = dlopen(s, RTLD_NOW | RTLD_NOLOAD);
+                if (h) p = dlsym(h, "FMOD_Studio_System_LoadBankFile");
+            }
+            lb = (loadbank_fn)p;
+        }
+        if (!lb) { LOG("FMOD bank stub: %.*s: no LoadBankFile to load it with\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1); }
+        else if (!is_file(b)) { LOG("FMOD bank stub: %.*s: %s: no such file\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1, b); }
+        else { LOG("FMOD bank stub: %.*s -> %s\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1, b); return lb(sys, b, flags, bank); }
+    }
+    return r_loadbankmem(sys, buf, len, mode, flags, bank);
+}
 #define FMOD_OPENMEMORY 0x00000800u
 #define FMOD_OPENMEMORY_POINT 0x10000000u
 #define FMOD_OPENUSER 0x00000008u
@@ -488,6 +525,7 @@ void *plugins_dlsym_hook(const char *sym, void *p)
     if (!p || strncmp(sym, "FMOD", 4) != 0) return p;
 #define WRAP(name, r, w) if (!strcmp(sym, name)) { r = (__typeof__(r))p; return (void *)w; }
     WRAP("FMOD_Studio_System_LoadBankFile", r_loadbank, w_loadbank)
+    WRAP("FMOD_Studio_System_LoadBankMemory", r_loadbankmem, w_loadbankmem)
     WRAP("FMOD5_System_CreateSound", r_createsound, w_createsound)
     WRAP("FMOD5_System_CreateStream", r_createstream, w_createstream)
     WRAP("FMOD_System_CreateSound", r_createsound4, w_createsound4)
