@@ -1988,6 +1988,17 @@ void up_android_create_objects(void)
     NEWG(g_player, UP_CLS);
     fj_static_object(UP_CLS, "currentActivity", "Landroid/app/Activity;", g_activity);
     fj_static_object(UP_CLS, "currentActivity", "Ljava/lang/Object;", g_activity);
+    /* Java's UnityPlayerActivity keeps its player in mUnityPlayer and the player keeps the
+       Activity in mActivity; SDK wrappers read them through AndroidJavaObject.Get (which may ask
+       for the declared type or Object). DREDGE's Play Games strategy reads mUnityPlayer. */
+    fj_field_define("com/unity3d/player/UnityPlayerActivity", "mUnityPlayer", "L" UP_CLS ";", 0, fj_l(NULL));
+    fj_field_define("com/unity3d/player/UnityPlayerActivity", "mUnityPlayer", "Ljava/lang/Object;", 0, fj_l(NULL));
+    fj_set_field(g_activity, "mUnityPlayer", "L" UP_CLS ";", fj_l(g_player));
+    fj_set_field(g_activity, "mUnityPlayer", "Ljava/lang/Object;", fj_l(g_player));
+    fj_field_define(UP_CLS, "mActivity", "Landroid/app/Activity;", 0, fj_l(NULL));
+    fj_field_define(UP_CLS, "mActivity", "Ljava/lang/Object;", 0, fj_l(NULL));
+    fj_set_field(g_player, "mActivity", "Landroid/app/Activity;", fj_l(g_activity));
+    fj_set_field(g_player, "mActivity", "Ljava/lang/Object;", fj_l(g_activity));
     /* Terraria's patched UnityPlayerActivity (classes.dex): boolean[330] PressedStates, MouseInside, MouseMode.
        XNAUnityRunner reads PressedStates through AndroidJavaObject.Get (signature Object). */
     { jobject ps = fj_global(fj_array_new("Z", 330));
