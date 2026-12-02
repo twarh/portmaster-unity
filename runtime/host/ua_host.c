@@ -725,6 +725,7 @@ int main(int argc, char **argv)
     gcbudget_init();
     uinav_init();
     methodstub_init();
+    methodmap_init();
     jitlog_init();
     jitwarm_init();
     quality_init(pj_quality);
