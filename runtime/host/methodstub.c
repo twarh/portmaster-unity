@@ -3,12 +3,13 @@
 // service (Firebase Crashlytics/Analytics, Epic Online Services) load, fail their JNI calls and throw
 // from inside a game manager's Awake - which aborts that manager's init and leaves the boot hanging.
 // A PC build of the same game has no such SDK, so the closest equivalent is to make the handful of
-// calls it makes no-ops: this module resolves them through the API libil2cpp exports and writes a
-// return instruction at the method's code address (MethodInfo.methodPointer, its first field).
+// calls it makes no-ops. Each target's MethodInfo->methodPointer is pointed at one C no-op (the first
+// field of MethodInfo); the code itself is never written, because IL2CPP folds identical method bodies
+// into one address and a patched instruction would break every method sharing it.
 //   UA_STUB_METHODS="Firebase.Crashlytics|Firebase.Crashlytics.Crashlytics::SetCustomKey/2;..."
-// Each entry is "Assembly|Namespace.Class::Method/argc"; the assembly part may be left out (then
-// the loaded assemblies are searched). With no argc the method is looked up with every arity from
-// 0 to 8. Checked on UnityMain after each frame until every entry is resolved or 90 s pass.
+// Each entry is "Assembly|Namespace.Class::Method/argc"; with no argc the method is looked up with
+// every arity from 0 to 8. Only void methods belong here: the stub returns nothing.
+// Checked on UnityMain after each frame, starting 2 s in, until every entry is resolved or 90 s pass.
 #include "methodstub.h"
 #include "../loader/so_loader.h"
 
@@ -34,13 +35,14 @@ static struct {
     int state;
 } M[MS_MAX];
 static int m_count;
-static int m_logged;
-static struct {
-    int ready, tried;
-} S;
+static int m_finished;
+static int m_api;               // 0 not looked up, 1 ready, -1 unusable
 static double t_start, t_last;
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+
+// The replacement body, shape-compatible with any void method's arguments
+static void ms_noop(void) { }
 
 // "Firebase.Crashlytics|Firebase.Crashlytics.Crashlytics::SetCustomKey/2"
 static void parse_entry(char *e)
@@ -88,55 +90,59 @@ void methodstub_init(void)
     fprintf(stderr, "[stub] UA_STUB_METHODS: %d method(s) to stub\n", m_count);
 }
 
-static int patch_return(void *code)
-{
-#if defined(__aarch64__)
-    const uint32_t insn = 0xD65F03C0u;          /* ret */
-#else
-    const uint32_t insn = 0xE1A0F00Eu;          /* mov pc, lr */
-#endif
-    long ps = sysconf(_SC_PAGESIZE);
-    uintptr_t page = (uintptr_t)code & ~(uintptr_t)(ps - 1);
-    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC)) return -1;
-    memcpy(code, &insn, sizeof insn);
-    __builtin___clear_cache((char *)code, (char *)code + sizeof insn);
-    return 0;
-}
-
 static struct {
     void *(*domain_get)(void);
-    const void **(*assemblies)(void *domain, size_t *count);
-    void *(*assembly_image)(void *assembly);
     void *(*assembly_open)(void *domain, const char *name);
+    void *(*assembly_image)(void *assembly);
     void *(*class_from_name)(void *image, const char *ns, const char *name);
     void *(*method)(void *klass, const char *name, int argc);
 } A;
 
 static int resolve_api(void)
 {
-    void *h = so_dlopen("libil2cpp.so", 4 /* RTLD_NOLOAD */);
-    if (!h) return 0;                            // not an IL2CPP player (yet)
+    void *h;
+    if (m_api) return m_api > 0;
+    h = so_dlopen("libil2cpp.so", 4 /* RTLD_NOLOAD */);
+    if (!h) return 0;                            // not an IL2CPP player yet: try again next frame
 #define S(f, n) (*(void **)&A.f = so_dlsym(h, n))
-    if (!S(domain_get, "il2cpp_domain_get") || !S(assemblies, "il2cpp_domain_get_assemblies") ||
-        !S(assembly_image, "il2cpp_assembly_get_image") || !S(assembly_open, "il2cpp_domain_assembly_open") ||
-        !S(class_from_name, "il2cpp_class_from_name") || !S(method, "il2cpp_class_get_method_from_name"))
-    { fprintf(stderr, "[stub] libil2cpp lacks the API it needs, off\n"); S.tried = 1; return 0; }
+    if (!S(domain_get, "il2cpp_domain_get") || !S(assembly_open, "il2cpp_domain_assembly_open") ||
+        !S(assembly_image, "il2cpp_assembly_get_image") || !S(class_from_name, "il2cpp_class_from_name") ||
+        !S(method, "il2cpp_class_get_method_from_name"))
+    { fprintf(stderr, "[stub] libil2cpp lacks the API it needs, off\n"); m_api = -1; return 0; }
 #undef S
-    S.ready = 1;
+    m_api = 1;
     return 1;
 }
 
-static void *try_patch(void *klass, int i)
+// MethodInfo's first field is the entry point; only this method's own record changes
+static int point_at_noop(void *m)
 {
-    int argc = M[i].argc, lo = argc < 0 ? 0 : argc, hi = argc < 0 ? 8 : argc, n;
+    void **p = (void **)m;
+    long ps = sysconf(_SC_PAGESIZE);
+    uintptr_t page = (uintptr_t)p & ~(uintptr_t)(ps - 1);
+    if (!p[0]) return -1;
+    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_WRITE)) return -2;
+    p[0] = (void *)ms_noop;
+    __builtin___clear_cache((char *)p, (char *)p + sizeof *p);
+    return 0;
+}
+
+static void *try_stub(void *klass, int i)
+{
+    int argc = M[i].argc, lo = argc < 0 ? 0 : argc, hi = argc < 0 ? 8 : argc, n, rc;
     for (n = lo; n <= hi; n++) {
         void *m = A.method(klass, M[i].name, n);
-        void *code;
+        void *was;
         if (!m) continue;
-        code = *(void **)m;                      // MethodInfo.methodPointer is its first field
-        if (!code) { fprintf(stderr, "[stub] %s.%s::%s: no code pointer\n", M[i].ns, M[i].cls, M[i].name); return NULL; }
-        if (patch_return(code)) { fprintf(stderr, "[stub] %s.%s::%s: mprotect failed\n", M[i].ns, M[i].cls, M[i].name); return NULL; }
-        fprintf(stderr, "[stub] %s.%s::%s(%d) -> return, code %p\n", M[i].ns, M[i].cls, M[i].name, n, code);
+        was = *(void **)m;
+        rc = point_at_noop(m);
+        if (rc) {
+            fprintf(stderr, "[stub] %s.%s::%s(%d): %s\n", M[i].ns, M[i].cls, M[i].name, n,
+                    rc == -1 ? "no code pointer" : "mprotect failed");
+            M[i].state = MS_GONE;
+            return NULL;
+        }
+        fprintf(stderr, "[stub] %s.%s::%s(%d) -> no-op (was %p)\n", M[i].ns, M[i].cls, M[i].name, n, was);
         M[i].argc = n;
         M[i].state = MS_DONE;
         return m;
@@ -147,28 +153,23 @@ static void *try_patch(void *klass, int i)
 void methodstub_frame(void *user)
 {
     void *domain;
-    size_t count = 0, a;
-    const void **asms;
     int i, pending = 0;
     double t;
     (void)user;
-    if (!m_count || S.tried) return;
+    if (!m_count || m_finished) return;
     t = now();
-    if (t - t_last < 0.1) return;
+    if (t - t_start < 2.0 || t - t_last < 0.2) return;
     t_last = t;
-    if (!S.ready && !resolve_api()) return;
+    if (!resolve_api()) return;
     domain = A.domain_get();
     if (!domain) return;
-    asms = A.assemblies(domain, &count);
     for (i = 0; i < m_count; i++) {
-        void *klass = NULL, *img = NULL;
+        void *asmbl, *img, *klass = NULL;
         if (M[i].state != MS_PENDING) continue;
-        if (M[i].asmname[0] && (img = A.assembly_open(domain, M[i].asmname))) klass = A.class_from_name(img, M[i].ns, M[i].cls);
-        for (a = 0; !klass && a < count; a++) {
-            img = A.assembly_image((void *)asms[a]);
-            if (img) klass = A.class_from_name(img, M[i].ns, M[i].cls);
-        }
-        if (klass) try_patch(klass, i);
+        asmbl = M[i].asmname[0] ? A.assembly_open(domain, M[i].asmname) : NULL;
+        img = asmbl ? A.assembly_image(asmbl) : NULL;
+        if (img) klass = A.class_from_name(img, M[i].ns, M[i].cls);
+        if (klass) try_stub(klass, i);
         if (M[i].state == MS_PENDING) {
             pending++;
             if (t - t_start > MS_GIVEUP) {
@@ -178,8 +179,7 @@ void methodstub_frame(void *user)
         }
     }
     if (!pending) {
-        S.tried = 1;
-        if (!m_logged) fprintf(stderr, "[stub] done\n");
-        m_logged = 1;
+        m_finished = 1;
+        fprintf(stderr, "[stub] done\n");
     }
 }
