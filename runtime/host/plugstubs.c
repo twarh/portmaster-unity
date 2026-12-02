@@ -139,7 +139,21 @@ const so_shim plugstub_eos[] = {
 // attempt handed every call one static block and aborted in FirebaseApp_DefaultName_get). A game
 // makes a handful of these calls, so the unused 64 bytes of a handle result do not matter.
 static void *fb_any(void) { return calloc(64, 1); }
+
+// Firebase.FutureStatus: Complete = 0, Pending = 1, Invalid = 2. The SDK's Future<T>.GetTask()
+// checks status() == Invalid first and faults the task at once ("Asynchronous operation was not
+// started") instead of registering a native completion callback - the completion never comes here
+// (the stubbed library has no engine behind it), so a game that awaits a Firebase task (Children of
+// Morta's remote-config fetch) would otherwise sit on its loading screen forever. The same is true
+// for the dependency check's future, so every Firebase task completes with an error and the game's
+// own no-Firebase branch runs.
+static int fb_status_invalid(void) { return 2; }
+static int fb_error_zero(void) { return 0; }
+static const char *fb_err_unstarted(void) { return "Asynchronous operation was not started"; }
 const so_shim plugstub_firebase[] = {
+    F("Firebase_App_CSharp_FutureBase_status", fb_status_invalid),
+    F("Firebase_App_CSharp_FutureBase_error", fb_error_zero),
+    F("Firebase_App_CSharp_FutureBase_error_message", fb_err_unstarted),
     F("*", fb_any),                 // every name the wrappers ask for (so_loader.c, H_FAKE lookup)
     { NULL, NULL },
 };
