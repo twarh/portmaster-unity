@@ -28,7 +28,14 @@ static struct {
     void *(*class_from_name)(void *image, const char *ns, const char *name);
     void *(*method)(void *klass, const char *name, int argc);
     void *(*invoke)(void *method, void *obj, void **params, void **exc);
+    void *(*thread_attach)(void *domain);
+    void *(*thread_current)(void);
+    void *(*obj_class)(void *obj);
+    const char *(*class_name)(void *klass);
 } P;
+
+static void *p_klass;       // resolved once: the manager class
+static void *p_asm;         // Assembly-CSharp image
 
 static double pnow(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
@@ -46,7 +53,9 @@ static int presolve(void)
 #define S(f, n) (*(void **)&P.f = so_dlsym(h, n))
     if (!S(domain_get, "il2cpp_domain_get") || !S(assembly_open, "il2cpp_domain_assembly_open") ||
         !S(assembly_image, "il2cpp_assembly_get_image") || !S(class_from_name, "il2cpp_class_from_name") ||
-        !S(method, "il2cpp_class_get_method_from_name") || !S(invoke, "il2cpp_runtime_invoke")) {
+        !S(method, "il2cpp_class_get_method_from_name") || !S(invoke, "il2cpp_runtime_invoke") ||
+        !S(thread_attach, "il2cpp_thread_attach") || !S(thread_current, "il2cpp_thread_current") ||
+        !S(obj_class, "il2cpp_object_get_class") || !S(class_name, "il2cpp_class_get_name")) {
         fprintf(stderr, "[probe] libil2cpp lacks the API it needs, off\n");
         p_state = -1;
         return 0;
@@ -78,56 +87,60 @@ static void pstr(void *o, char *out, size_t cap)
     out[n] = 0;
 }
 
-static void *call0(void *klass, void *obj, const char *name, int *threw)
+// call a no-argument method; exc non-NULL catches a managed exception instead of unwinding into us
+static void *call0(void *klass, void *obj, const char *name, const char *what, int *bad)
 {
     void *m, *exc = NULL, *r;
-    *threw = 0;
+    if (bad) *bad = 0;
     m = P.method(klass, name, 0);
-    if (!m) return NULL;
+    if (!m) { if (bad) *bad = 1; return NULL; }
     r = P.invoke(m, obj, NULL, &exc);
-    if (exc) { *threw = 1; return NULL; }
+    if (exc) { fprintf(stderr, "[probe] %s threw\n", what); if (bad) *bad = 1; return NULL; }
     return r;
 }
 
 static void probe_run(void)
 {
-    void *domain, *asmbl, *img, *klass;
-    const char *cls = getenv("UA_PROBE_CLASS");
+    void *domain, *mgr, *job;
     char ns[128], cn[96], *dot;
-    void *mgr;
-    int threw = 0;
+    const char *cls = getenv("UA_PROBE_CLASS");
+    int bad = 0;
     long busy, jtype;
-    void *job;
 
     if (!presolve()) return;
     domain = P.domain_get();
     if (!domain) return;
+    if (!P.thread_current()) P.thread_attach(domain);   // the runtime must know this thread before any call
     if (!cls || !*cls) cls = "Zyklus.Managers.JobManager";
-    snprintf(ns, sizeof ns, "%s", cls);
-    dot = strrchr(ns, '.');
-    if (!dot) return;
-    *dot = 0;
-    snprintf(cn, sizeof cn, "%s", dot + 1);
-    asmbl = P.assembly_open(domain, "Assembly-CSharp.dll");
-    img = asmbl ? P.assembly_image(asmbl) : NULL;
-    klass = img ? P.class_from_name(img, ns, cn) : NULL;
-    if (!klass) { fprintf(stderr, "[probe] class %s not found\n", cls); return; }
-
-    mgr = call0(klass, NULL, "get_sSingleton", &threw);
-    if (!mgr || threw) { fprintf(stderr, "[probe] no singleton\n"); return; }
-    busy = pnum(call0(klass, mgr, "CheckIsBusy", &threw), 1);
-    jtype = pnum(call0(klass, mgr, "GetExecutingJobType", &threw), 0);
-    job = call0(klass, mgr, "GetExecutingJob", &threw);
-    fprintf(stderr, "[probe] busy=%s executing_type=%ld executing_job=%p\n",
+    if (!p_klass) {
+        void *asmbl;
+        snprintf(ns, sizeof ns, "%s", cls);
+        dot = strrchr(ns, '.');
+        if (!dot) return;
+        *dot = 0;
+        snprintf(cn, sizeof cn, "%s", dot + 1);
+        asmbl = P.assembly_open(domain, "Assembly-CSharp.dll");
+        p_asm = asmbl ? P.assembly_image(asmbl) : NULL;
+        if (!p_asm) { fprintf(stderr, "[probe] no Assembly-CSharp\n"); return; }
+        p_klass = P.class_from_name(p_asm, ns, cn);
+        if (!p_klass) { fprintf(stderr, "[probe] class %s not found\n", cls); return; }
+    }
+    mgr = call0(p_klass, NULL, "get_sSingleton", "get_sSingleton", &bad);
+    if (!mgr) { fprintf(stderr, "[probe] no singleton%s\n", bad ? " (call failed)" : ""); return; }
+    busy = pnum(call0(p_klass, mgr, "CheckIsBusy", "CheckIsBusy", &bad), 1);
+    jtype = pnum(call0(p_klass, mgr, "GetExecutingJobType", "GetExecutingJobType", &bad), 0);
+    job = call0(p_klass, mgr, "GetExecutingJob", "GetExecutingJob", &bad);
+    fprintf(stderr, "[probe] manager=%p busy=%s executing_type=%ld executing_job=%p\n", mgr,
             busy == LONG_MIN ? "?" : (busy ? "yes" : "no"), jtype, job);
-    if (job && !threw) {
-        void *jklass = *(void **)job;                // Object klass pointer
+    if (job) {
+        void *jklass = P.obj_class(job);
         char text[300];
-        long jt = pnum(call0(jklass, job, "GetJobType", &threw), 0);
-        long id = pnum(call0(jklass, job, "GetJobID", &threw), 0);
-        void *dbg = call0(jklass, job, "GetDebugText", &threw);
-        pstr(dbg, text, sizeof text);
-        fprintf(stderr, "[probe] job type=%ld id=%ld text=\"%s\"\n", jt, id, text);
+        long jt, id;
+        const char *jname = jklass ? P.class_name(jklass) : "?";
+        jt = pnum(call0(jklass, job, "GetJobType", "GetJobType", &bad), 0);
+        id = pnum(call0(jklass, job, "GetJobID", "GetJobID", &bad), 0);
+        pstr(call0(jklass, job, "GetDebugText", "GetDebugText", &bad), text, sizeof text);
+        fprintf(stderr, "[probe] job class=%s type=%ld id=%ld text=\"%s\"\n", jname, jt, id, text);
     }
 }
 
