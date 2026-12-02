@@ -49,6 +49,20 @@ static double mm_t0;
 enum { MS_PENDING, MS_DONE, MS_GONE };
 
 static struct {
+    void *(*domain_get)(void);
+    void *(*assembly_open)(void *domain, const char *name);
+    void *(*assembly_image)(void *assembly);
+    void *(*class_from_name)(void *image, const char *ns, const char *name);
+    void *(*method)(void *klass, const char *name, int argc);
+    void **(*nested)(void *klass, void **iter);   // returns Il2CppClass** entries
+    void *(*methods)(void *klass, void **iter);   // returns MethodInfo*
+    const char *(*cname)(void *klass);
+    const char *(*cns)(void *klass);
+    const char *(*mname)(void *m);
+    int (*mparams)(void *m);
+} A;
+
+static struct {
     char asmname[96];
     char ns[96];
     char cls[96];
@@ -164,11 +178,11 @@ static uintptr_t il2cpp_base(void)
     uintptr_t best = 0;
     if (!f) return 0;
     while (fgets(line, sizeof line, f)) {
-        unsigned long s;
+        unsigned long s, e;
         char perms[8], path[256];
         int n;
         path[0] = 0;
-        n = sscanf(line, "%lx-%*lx %7s %*s %*s %*s %255s", &s, perms, path);
+        n = sscanf(line, "%lx-%lx %7s %*s %*s %*s %255s", &s, &e, perms, path);
         if (n < 2 || !strstr(path, "libil2cpp.so")) continue;
         if (!best || (uintptr_t)s < best) best = (uintptr_t)s;
     }
@@ -221,19 +235,6 @@ static void mm_dump_class(void *klass, uintptr_t base, int depth)
     }
 }
 
-static struct {
-    void *(*domain_get)(void);
-    void *(*assembly_open)(void *domain, const char *name);
-    void *(*assembly_image)(void *assembly);
-    void *(*class_from_name)(void *image, const char *ns, const char *name);
-    void *(*method)(void *klass, const char *name, int argc);
-    void **(*nested)(void *klass, void **iter);   // returns Il2CppClass** entries
-    void *(*methods)(void *klass, void **iter);   // returns MethodInfo*
-    const char *(*cname)(void *klass);
-    const char *(*cns)(void *klass);
-    const char *(*mname)(void *m);
-    int (*mparams)(void *m);
-} A;
 
 static int resolve_api(void)
 {
