@@ -728,7 +728,7 @@ void *plugins_thunk(void *fn, const char *ret, const char *args)
 
 // ------------------------------------------------------------------------------------- stubs
 
-extern const so_shim plugstub_discord_game_sdk[], plugstub_discord_rpc[], plugstub_eos[];
+extern const so_shim plugstub_discord_game_sdk[], plugstub_discord_rpc[], plugstub_eos[], plugstub_firebase[];
 #ifndef UA_NO_STEAMSTUB
 extern const so_shim plugstub_csteamworks[];
 #endif
@@ -743,5 +743,6 @@ const so_shim *plugins_stub_table(const char *id)
     if (!strcmp(id, "discord_game_sdk")) return plugstub_discord_game_sdk;
     if (!strcmp(id, "discord-rpc")) return plugstub_discord_rpc;
     if (!strcmp(id, "eos")) return plugstub_eos;
+    if (!strcmp(id, "firebase")) return plugstub_firebase;
     return NULL;
 }

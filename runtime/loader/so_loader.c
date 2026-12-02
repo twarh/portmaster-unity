@@ -1839,6 +1839,11 @@ void *so_dlsym(void *handle, const char *symbol)
         int found = 0;
         if (h->table) p = table_lookup(h->table, symbol, &found);
         if (!found) shims_lookup(symbol, &p);
+        /* a table may answer every entry point it does not name with a "*" fallback (a whole SDK
+         * stubbed at once): docs/plugins.md, Firebase on route-D ports */
+        if (!found && h->table)
+            for (const so_shim *s = h->table; s->name; s++)
+                if (!strcmp(s->name, "*")) { p = s->fn; found = 1; break; }
     }
     if (p && g_dlsym_hook) p = g_dlsym_hook(symbol, p);
     if (trace() >= 2) fprintf(stderr, "[so] dlsym(%s, %s) -> %p\n", !PSEUDO_HANDLE(h) && h != &g_global ? h->name : "default", symbol, p);

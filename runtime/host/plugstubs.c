@@ -128,3 +128,17 @@ const so_shim plugstub_eos[] = {
     F("EOS_EResult_IsOperationComplete", z_false),
     { NULL, NULL },
 };
+
+// Firebase (route-D APKs): the game's C# side is SWIG wrappers that P/Invoke into
+// libFirebaseCppApp / -Crashlytics / -Analytics / -RemoteConfig. Without the libraries the first call
+// (the SWIG exception-callback registration in AppUtilPINVOKE's cctor, reached from a manager's Awake)
+// throws, that Awake aborts and the boot hangs on a loading screen. Android's own libraries cannot run
+// here - they need the Java Firebase SDK - so every entry point of these libraries answers with a
+// pointer to a zeroed block: a handle that is not NULL, a string that is empty, a bool/int that reads
+// as 0. The wrappers' calls then do nothing, which is what a PC build (no Firebase at all) does.
+static char fb_zero[64];
+static void *fb_any(void) { return fb_zero; }
+const so_shim plugstub_firebase[] = {
+    F("*", fb_any),                 // every name the wrappers ask for (so_loader.c, H_FAKE lookup)
+    { NULL, NULL },
+};
