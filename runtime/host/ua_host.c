@@ -20,6 +20,7 @@ void up_media_init(void);                  /* ../jni/up_media.c */
 #include "framerate.h"
 #include "gcbudget.h"
 #include "uinav.h"
+#include "methodstub.h"
 #include "monoinvoke.h"
 #include "jitlog.h"
 #include "monoaot.h"
@@ -488,7 +489,7 @@ static void *after_glmemo(const char *name)
 }
 
 // UnityMain, after each frame
-static void on_frame(void *user) { framerate_frame(user); gcbudget_frame(user); quality_frame(user); uinav_frame(user); prof_main_frame(); jitlog_frame(); jitwarm_frame(); unityhooks_frame(); monodump_frame(); }
+static void on_frame(void *user) { framerate_frame(user); gcbudget_frame(user); quality_frame(user); uinav_frame(user); methodstub_frame(user); prof_main_frame(); jitlog_frame(); jitwarm_frame(); unityhooks_frame(); monodump_frame(); }
 
 static volatile int quitting;
 static void on_quit(void *user) { (void)user; quitting = 1; }
@@ -723,6 +724,7 @@ int main(int argc, char **argv)
     desktopenv_init(cfg.command_line, cfg.width, cfg.height, (int)(cfg.refresh_rate + 0.5f));
     gcbudget_init();
     uinav_init();
+    methodstub_init();
     jitlog_init();
     jitwarm_init();
     quality_init(pj_quality);
