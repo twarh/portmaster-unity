@@ -140,6 +140,7 @@ void probe_frame(void *user)
     e = getenv("UA_PROBE_JOB");
     if (!e || !*e) { p_state = 0; return; }
     p_enabled = atoi(e);
+    p_state = 2;
     fprintf(stderr, "[probe] job state probe started (first at %d s)\n", p_enabled);
     if (p_enabled <= 0) { p_state = 0; return; }
     t = pnow();
