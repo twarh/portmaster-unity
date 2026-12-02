@@ -13,11 +13,11 @@
 //
 // UA_METHOD_MAP reports the same records instead of changing them: each class named is dumped once on
 // UnityMain, its methods with the MethodInfo address, the code pointer and the code's offset from the
-// start of libil2cpp.so, and its nested types recursively - a patcher's symbol map for a build whose
+// start of libil2cpp.so - a patcher's symbol map for a build whose
 // method addresses a metadata dumper cannot give.
 //   UA_METHOD_MAP="Assembly-CSharp|Zyklus.Managers.Job_LoadFromDisk;Assembly-CSharp|Zyklus.Managers.JobManager"
-// Each entry is "Assembly|Namespace.Class" with optional "/Nested" segments; the assembly may be left
-// out (the class is then looked up in every loaded assembly the API hands back).
+// Each entry is "Assembly|Namespace.Class" with optional "/Nested" segments (a nested type is dumped
+// only when named: walking every nested type of a class faulted in this player's runtime).
 #include "methodstub.h"
 #include "../loader/so_loader.h"
 
@@ -229,10 +229,9 @@ static void mm_dump_class(void *klass, uintptr_t base, int depth)
         }
     }
     fprintf(stderr, "[map] %*s  (%d method(s))\n", depth * 2, "", n);
-    if (A.nested) {
-        void *nit = NULL;
-        while ((pp = A.nested(klass, &nit))) mm_dump_class(*pp, base, depth + 1);
-    }
+    // nested types are dumped only when a run names one ("Outer/<Nested>"): walking them all
+    // faulted in this player's runtime
+    (void)pp;
 }
 
 
