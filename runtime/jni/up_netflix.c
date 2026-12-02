@@ -14,8 +14,17 @@
  *
  * The JSON is the shape gson writes for NetflixEvent/NetflixSdkState (Moonlighter's classes.dex:
  * checkUserAuth builds NetflixEvent{"onUserStateChange", gson.toJson(virtualState)}).
- * Cloud saves and leaderboards are not emulated yet: those calls get the placeholders' defaults.
+ *
+ * Cloud saves follow the same classes' local mode: NfUnitySdk keeps one file per slot
+ * (<externalFilesDir>/<slot>.slot) and every cloud call answers from it, status OK (or
+ * ERROR_UNKNOWN_SLOT_ID when the file is missing). Leaderboards are not emulated.
  */
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include "up_internal.h"
 #include "fakejni.h"
 
@@ -82,6 +91,69 @@ static void netflix_event(const char *event_id, const char *msg)
     fj_call(g_nf_callback, "onNfEvent", "(Ljava/lang/String;)V", (jobject)fj_string(ev));
 }
 
+/* ---- cloud saves: one file per slot, like NfUnitySdk's local mode ------------------------ */
+
+static jobject slot_info(const char *data)
+{
+    jobject si = fj_new_by_name(NF "cloudsave/SlotInfo", NULL, NULL);
+    fj_set_obj(si, "data", "Ljava/lang/String;", fj_string(data));
+    fj_set_obj(si, "serverTimestamp", "Ljava/lang/String;", fj_string(""));
+    return si;
+}
+
+/* CloudSaveResult(status, description = data, local = remote = SlotInfo(data)) */
+static jobject save_result(int status, const char *data)
+{
+    jobject r = fj_new_by_name(NF "cloudsave/CloudSaveResult", NULL, NULL);
+    fj_set_int(r, "status", status);
+    if (data) {
+        jobject si = slot_info(data);
+        fj_set_obj(r, "description", "Ljava/lang/String;", fj_string(data));
+        fj_set_obj(r, "local", "L" NF "cloudsave/SlotInfo;", si);
+        fj_set_obj(r, "remote", "L" NF "cloudsave/SlotInfo;", si);
+    }
+    return r;
+}
+
+static void slot_path(char *out, size_t cap, const char *slot)
+{
+    snprintf(out, cap, "%s/%s.slot", UPC.external_files_dir, slot);
+}
+
+/* the whole file, NULL if it is missing or empty; caller frees */
+static char *slot_read(const char *slot)
+{
+    char p[600];
+    slot_path(p, sizeof p, slot);
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    char *buf = NULL;
+    if (fseek(f, 0, SEEK_END) == 0) {
+        long n = ftell(f);
+        if (n > 0 && fseek(f, 0, SEEK_SET) == 0) {
+            buf = calloc(1, n + 1);
+            if (fread(buf, 1, n, f) != (size_t)n) { free(buf); buf = NULL; }
+        }
+    }
+    fclose(f);
+    return buf;
+}
+
+static void slot_write(const char *slot, const char *data)
+{
+    char p[600];
+    slot_path(p, sizeof p, slot);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fwrite(data, 1, strlen(data), f);
+    fclose(f);
+}
+
+static void callback_result(jobject cb, const char *sig, jobject result)
+{
+    if (cb) fj_call(cb, "onResult", sig, result);
+}
+
 /* ---- handlers --------------------------------------------------------------------------- */
 
 H(nf_void)   { (void)self; (void)a; return fj_v(); }
@@ -111,6 +183,76 @@ H(nf_check_auth)
              "\"netflixAccessToken\":\"%s\",\"playerId\":\"%s\"},\"previousProfile\":null}",
              PROFILE_ID, PROFILE_ID, ACCESS_TOKEN, PROFILE_ID);
     netflix_event("onUserStateChange", state);
+    return fj_v();
+}
+
+H(nf_field_string) { return fj_get_field(self, (const char *)ud, "Ljava/lang/String;"); }
+H(nf_int_status)  { return fj_get_field(self, "status", "I"); }
+H(nf_result_local)  { return fj_get_field(self, "local", "L" NF "cloudsave/SlotInfo;"); }
+H(nf_result_remote) { return fj_get_field(self, "remote", "L" NF "cloudsave/SlotInfo;"); }
+H(nf_result_desc)   { return fj_get_field(self, "description", "Ljava/lang/String;"); }
+
+H(nf_get_slots)
+{
+    jobject cb = a[0].l;
+    /* two passes: count the *.slot files, then fill a List the game can size()/get() */
+    int n = 0;
+    DIR *d = opendir(UPC.external_files_dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)))
+            if (strlen(e->d_name) > 5 && !strcmp(e->d_name + strlen(e->d_name) - 5, ".slot")) n++;
+        rewinddir(d);
+    }
+    jobjectArray elems = fj_array_new("Ljava/lang/Object;", n);
+    JNIEnv *e = fj_env();
+    int i = 0;
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            size_t len = strlen(de->d_name);
+            if (len <= 5 || strcmp(de->d_name + len - 5, ".slot")) continue;
+            char slot[400];
+            snprintf(slot, sizeof slot, "%.*s", (int)(len - 5), de->d_name);
+            (*e)->SetObjectArrayElement(e, elems, i++, fj_string(slot));
+        }
+        closedir(d);
+    }
+    jobject list = fj_new_by_name("java/util/ArrayList", NULL, NULL);
+    fj_set_obj(list, "elems", "[Ljava/lang/Object;", elems);
+    if (cb) fj_call(cb, "onResult", "(ILjava/util/List;)V", (jint)0, (jobject)list);
+    return fj_v();
+}
+
+H(nf_read_slot)
+{
+    const char *slot = fj_cstr(a[0].l);
+    char *data = slot ? slot_read(slot) : NULL;
+    jobject r = save_result(data ? 0 : 1001, data);
+    callback_result(a[1].l, "(L" NF "cloudsave/CloudSaveResult;)V", r);
+    free(data);
+    return fj_v();
+}
+
+H(nf_save_slot)
+{
+    const char *slot = fj_cstr(a[0].l), *data = fj_cstr(a[1].l);
+    if (slot && data) slot_write(slot, data);
+    jobject r = save_result(slot && data ? 0 : 1001, slot && data ? data : NULL);
+    callback_result(a[2].l, "(L" NF "cloudsave/CloudSaveResult;)V", r);
+    return fj_v();
+}
+
+H(nf_delete_slot)
+{
+    const char *slot = fj_cstr(a[0].l);
+    if (slot) {
+        char p[600];
+        slot_path(p, sizeof p, slot);
+        unlink(p);
+    }
+    jobject r = save_result(0, NULL);
+    callback_result(a[1].l, "(L" NF "cloudsave/CloudSaveResult;)V", r);
     return fj_v();
 }
 
@@ -165,6 +307,27 @@ void up_netflix_register(void)
     MUS(PLAYER "PlayerIdentity", "getPlayerId", "()Ljava/lang/String;", nf_string, PROFILE_ID);
     MUS(PLAYER "PlayerIdentity", "getPlayerId", "()" OBJ, nf_string, PROFILE_ID);
     MUS(PLAYER "PlayerIdentity", "playerId", "()Ljava/lang/String;", nf_string, PROFILE_ID);
+
+    /* cloud saves (local files; the callback interfaces are the game's proxies) */
+    fj_class_define(NF "cloudsave/CloudSaveResult", NULL);
+    fj_class_define(NF "cloudsave/SlotInfo", NULL);
+    fj_class_define(NF "cloudsave/GetSlotIdsCallback", NULL);
+    fj_class_define(NF "cloudsave/CloudSaveCallback", NULL);
+    M(NF "cloudsave/GetSlotIdsCallback", "onResult", "(ILjava/util/List;)V", NULL);
+    M(NF "cloudsave/CloudSaveCallback", "onResult", "(L" NF "cloudsave/CloudSaveResult;)V", NULL);
+
+    M(NF "NfUnitySdk", "getSlotIds", "(L" NF "cloudsave/GetSlotIdsCallback;)V", nf_get_slots);
+    M(NF "NfUnitySdk", "readSlot", "(Ljava/lang/String;L" NF "cloudsave/CloudSaveCallback;)V", nf_read_slot);
+    M(NF "NfUnitySdk", "saveSlot", "(Ljava/lang/String;Ljava/lang/String;L" NF "cloudsave/CloudSaveCallback;)V", nf_save_slot);
+    M(NF "NfUnitySdk", "deleteSlot", "(Ljava/lang/String;L" NF "cloudsave/CloudSaveCallback;)V", nf_delete_slot);
+
+    /* the save result and its slot info */
+    M(NF "cloudsave/CloudSaveResult", "getStatus", "()I", nf_int_status);
+    M(NF "cloudsave/CloudSaveResult", "getLocal", "()L" NF "cloudsave/SlotInfo;", nf_result_local);
+    M(NF "cloudsave/CloudSaveResult", "getRemote", "()L" NF "cloudsave/SlotInfo;", nf_result_remote);
+    M(NF "cloudsave/CloudSaveResult", "getDescription", "()Ljava/lang/String;", nf_result_desc);
+    MUS(NF "cloudsave/SlotInfo", "getData", "()Ljava/lang/String;", nf_field_string, "data");
+    MUS(NF "cloudsave/SlotInfo", "getServerTimestamp", "()Ljava/lang/String;", nf_field_string, "serverTimestamp");
 
     /* the panels, menus, events and telemetry: nothing to show, nowhere to send */
     M(NF "NfUnitySdk", "showNetflixAccessButton", "(" ACT ")V", nf_void);
