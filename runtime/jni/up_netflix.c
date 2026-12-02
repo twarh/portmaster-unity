@@ -33,6 +33,9 @@
 /* a fixed local profile: the ids only have to be stable across a session */
 #define PROFILE_ID "9f1c0d7a-6b2e-4b41-9d1e-1c5f9a3b7d20"
 #define ACCESS_TOKEN "local-netflix-session"
+/* the crash reporter ids NfUnitySdk.init builds its virtualCrashConfig from (classes2.dex) */
+#define CRASH_GUID    "0391f152-d47c-4f3b-b12e-894201bf4209"
+#define CRASH_PROJECT "02567df2-9131-4580-85c4-339931afc5b1"
 
 static jobject g_nf_callback;   /* global ref: the game's NetflixPluginCallback proxy */
 static jobject g_nf_player;     /* global ref: the identity getCurrentPlayer hands out */
@@ -145,10 +148,10 @@ void up_netflix_register(void)
     M(NF "NfUnitySdk", "getTestParams", "()Ljava/lang/String;", nf_empty);
 
     /* the crash config's getters */
-    MUS(NF "NetflixCrashConfig", "getGuid", "()Ljava/lang/String;", nf_string, "");
-    MUS(NF "NetflixCrashConfig", "getGuid", "()" OBJ, nf_string, "");
-    MUS(NF "NetflixCrashConfig", "getProjectId", "()Ljava/lang/String;", nf_string, "");
-    MUS(NF "NetflixCrashConfig", "getProjectId", "()" OBJ, nf_string, "");
+    MUS(NF "NetflixCrashConfig", "getGuid", "()Ljava/lang/String;", nf_string, CRASH_GUID);
+    MUS(NF "NetflixCrashConfig", "getGuid", "()" OBJ, nf_string, CRASH_GUID);
+    MUS(NF "NetflixCrashConfig", "getProjectId", "()Ljava/lang/String;", nf_string, CRASH_PROJECT);
+    MUS(NF "NetflixCrashConfig", "getProjectId", "()" OBJ, nf_string, CRASH_PROJECT);
     M(NF "NetflixCrashConfig", "getAbTestCount", "()I", nf_zero);
     M(NF "NetflixCrashConfig", "getAbCellNumber", "(I)Ljava/lang/String;", nf_empty);
     M(NF "NetflixCrashConfig", "getAbCellNumber", "(I)" OBJ, nf_empty);
