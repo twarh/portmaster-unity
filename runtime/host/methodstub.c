@@ -42,6 +42,7 @@ static struct {
     char ns[96];
     char seg[MM_SEGS][80];
     int  nseg;
+    int  done;
 } MM[MM_MAX];
 static int mm_count, mm_done;
 static double mm_t0;
@@ -60,6 +61,11 @@ static struct {
     const char *(*cns)(void *klass);
     const char *(*mname)(void *m);
     int (*mparams)(void *m);
+    void **(*assemblies)(void *domain, size_t *count);   // Il2CppAssembly**
+    void *(*image_of)(void *assembly);
+    const char *(*iname)(void *image);
+    size_t (*class_count)(const void *image);
+    void *(*class_at)(const void *image, size_t index);
 } A;
 
 static struct {
@@ -170,24 +176,21 @@ void methodmap_init(void)
     fprintf(stderr, "[map] UA_METHOD_MAP: %d class(es) to dump\n", mm_count);
 }
 
-// load base of libil2cpp.so: the code pointers below are offsets from it
-static uintptr_t il2cpp_base(void)
+// start of the mapping that holds <addr>: a code pointer's offset in its .so is addr - that start,
+// even when the same library is mapped more than once in the process
+static uintptr_t map_base_of(uintptr_t addr)
 {
     FILE *f = fopen("/proc/self/maps", "r");
     char line[512];
-    uintptr_t best = 0;
+    uintptr_t base = 0;
     if (!f) return 0;
     while (fgets(line, sizeof line, f)) {
         unsigned long s, e;
-        char perms[8], path[256];
-        int n;
-        path[0] = 0;
-        n = sscanf(line, "%lx-%lx %7s %*s %*s %*s %255s", &s, &e, perms, path);
-        if (n < 2 || !strstr(path, "libil2cpp.so")) continue;
-        if (!best || (uintptr_t)s < best) best = (uintptr_t)s;
+        if (sscanf(line, "%lx-%lx", &s, &e) != 2) continue;
+        if (addr >= (uintptr_t)s && addr < (uintptr_t)e) { base = (uintptr_t)s; break; }
     }
     fclose(f);
-    return best;
+    return base;
 }
 
 static void mm_dump_class(void *klass, uintptr_t base, int depth);
@@ -215,6 +218,7 @@ static void mm_dump_class(void *klass, uintptr_t base, int depth)
     const char *cn = A.cname ? A.cname(klass) : "?";
     const char *ns = A.cns ? A.cns(klass) : "";
     int n = 0;
+    (void)base;
     if (depth > 3) return;
     fprintf(stderr, "[map] %*s%s%s%s\n", depth * 2, "", ns && *ns ? ns : "", ns && *ns ? "." : "", cn);
     if (A.methods) {
@@ -224,7 +228,7 @@ static void mm_dump_class(void *klass, uintptr_t base, int depth)
             int argc = A.mparams ? A.mparams(m) : -1;
             fprintf(stderr, "[map] %*s  %s/%d info=0x%lx code=0x%lx off=0x%lx\n", depth * 2, "", mn, argc,
                     (unsigned long)(uintptr_t)m, (unsigned long)(uintptr_t)code,
-                    base && code ? (unsigned long)((uintptr_t)code - base) : 0UL);
+                    code ? (unsigned long)((uintptr_t)code - map_base_of((uintptr_t)code)) : 0UL);
             n++;
         }
     }
@@ -253,6 +257,11 @@ static int resolve_api(void)
     S(cns, "il2cpp_class_get_namespace");
     S(mname, "il2cpp_method_get_name");
     S(mparams, "il2cpp_method_get_param_count");
+    S(assemblies, "il2cpp_domain_get_assemblies");
+    S(image_of, "il2cpp_assembly_get_image");
+    S(iname, "il2cpp_image_get_name");
+    S(class_count, "il2cpp_image_get_class_count");
+    S(class_at, "il2cpp_image_get_class");
 #undef S
     m_api = 1;
     return 1;
@@ -269,6 +278,61 @@ static int point_at_noop(void *m)
     p[0] = (void *)ms_noop;
     __builtin___clear_cache((char *)p, (char *)p + sizeof *p);
     return 0;
+}
+
+
+// UA_METHOD_SYMS=<path>: every method of every image, "0x<offset in its .so> <Class>::<Method>/<argc>"
+// lines, so an address in a disassembly (or in a backtrace) can be named. Written once, on UnityMain.
+static int syms_done;
+static double syms_t0;
+
+static void syms_write(void)
+{
+    const char *path = getenv("UA_METHOD_SYMS");
+    FILE *out;
+    void *domain;
+    void **asms;
+    size_t count = 0, ai;
+    long total = 0;
+    if (!path || !*path) { syms_done = 1; return; }
+    domain = A.domain_get ? A.domain_get() : NULL;
+    if (!domain) return;
+    asms = A.assemblies ? A.assemblies(domain, &count) : NULL;
+    if (!asms) return;
+    out = fopen(path, "w");
+    if (!out) {
+        fprintf(stderr, "[syms] cannot write %s\n", path);
+        syms_done = 1;
+        return;
+    }
+    for (ai = 0; ai < count; ai++) {
+        void *img = A.image_of(asms[ai]);
+        size_t ci, n;
+        const char *iname;
+        if (!img) continue;
+        iname = A.iname ? A.iname(img) : "?";
+        n = A.class_count && A.class_at ? A.class_count(img) : 0;
+        for (ci = 0; ci < n; ci++) {
+            void *klass = A.class_at(img, ci), *it = NULL, *m;
+            const char *ns, *cn;
+            if (!klass) continue;
+            ns = A.cns ? A.cns(klass) : "";
+            cn = A.cname ? A.cname(klass) : "?";
+            while ((m = A.methods(klass, &it))) {
+                void *code = *(void **)m;
+                const char *mn = A.mname ? A.mname(m) : "?";
+                int argc = A.mparams ? A.mparams(m) : -1;
+                uintptr_t base = code ? map_base_of((uintptr_t)code) : 0;
+                fprintf(out, "0x%lx %s\t%s%s%s::%s/%d\n",
+                        code ? (unsigned long)((uintptr_t)code - base) : 0UL, iname,
+                        ns && *ns ? ns : "", ns && *ns ? "." : "", cn, mn, argc);
+                total++;
+            }
+        }
+    }
+    fclose(out);
+    fprintf(stderr, "[syms] wrote %ld method(s) to %s\n", total, path);
+    syms_done = 1;
 }
 
 static void *try_stub(void *klass, int i)
@@ -300,7 +364,7 @@ void methodstub_frame(void *user)
     int i, pending = 0;
     double t;
     (void)user;
-    if (m_finished && (mm_done || !mm_count)) return;
+    if (m_finished && (mm_done || !mm_count) && syms_done) return;
     t = now();
     if (t - t_start < 2.0 || t - t_last < 0.2) return;
     t_last = t;
@@ -308,27 +372,31 @@ void methodstub_frame(void *user)
     domain = A.domain_get();
     if (!domain) return;
 
+    if (!syms_done && getenv("UA_METHOD_SYMS")) {
+        if (!syms_t0) syms_t0 = t;
+        if (t - syms_t0 > 3.0) syms_write();
+    }
     if (mm_count && !mm_done) {
-        uintptr_t base = 0;
-        int found = 0, ms;
+        int left = 0, ms;
         for (ms = 0; ms < mm_count; ms++) {
-            void *asmbl = MM[ms].asmname[0] ? A.assembly_open(domain, MM[ms].asmname) : NULL;
-            void *img = asmbl ? A.assembly_image(asmbl) : NULL;
-            void *klass;
-            if (!img) continue;
-            klass = mm_find_class(img, ms);
-            if (!klass) continue;
-            if (!base) base = il2cpp_base();
-            fprintf(stderr, "[map] === %s%s%s\n", MM[ms].ns, MM[ms].ns[0] ? "." : "", MM[ms].seg[0]);
-            mm_dump_class(klass, base, 0);
-            found++;
+            void *asmbl, *img, *klass;
+            if (MM[ms].done) continue;
+            asmbl = MM[ms].asmname[0] ? A.assembly_open(domain, MM[ms].asmname) : NULL;
+            img = asmbl ? A.assembly_image(asmbl) : NULL;
+            klass = img ? mm_find_class(img, ms) : NULL;
+            if (klass) {
+                fprintf(stderr, "[map] === %s%s%s\n", MM[ms].ns, MM[ms].ns[0] ? "." : "", MM[ms].seg[0]);
+                mm_dump_class(klass, 0, 0);
+                MM[ms].done = 1;
+            } else if (t - mm_t0 > MS_GIVEUP) {
+                fprintf(stderr, "[map] %s%s%s: not found, giving up\n", MM[ms].ns, MM[ms].ns[0] ? "." : "",
+                        MM[ms].seg[0]);
+                MM[ms].done = 1;
+            } else left++;
         }
-        if (found == mm_count) {
+        if (!left) {
             mm_done = 1;
-            fprintf(stderr, "[map] libil2cpp base 0x%lx, done\n", (unsigned long)base);
-        } else if (t - mm_t0 > MS_GIVEUP) {
-            mm_done = 1;
-            fprintf(stderr, "[map] %d of %d class(es) found, giving up\n", found, mm_count);
+            fprintf(stderr, "[map] done\n");
         }
     }
     if (!m_count) return;
