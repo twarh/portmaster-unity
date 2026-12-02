@@ -123,26 +123,26 @@ void up_netflix_register(void)
     M(NF "NetflixPluginCallback", "onNfEvent", "(Ljava/lang/String;)V", NULL);
 
     /* lifecycle */
-    SM(NF "NfUnitySdk", "init", "(" CTX ")V", nf_void);
-    SM(NF "NfUnitySdk", "init", "(" ACT ")V", nf_void);
-    SM(NF "NfUnitySdk", "ensureApplicationContext", "()V", nf_void);
-    SM(NF "NfUnitySdk", "registerNetflixCallback", "(L" NF "NetflixPluginCallback;)V", nf_register);
+    M(NF "NfUnitySdk", "init", "(" CTX ")V", nf_void);
+    M(NF "NfUnitySdk", "init", "(" ACT ")V", nf_void);
+    M(NF "NfUnitySdk", "ensureApplicationContext", "()V", nf_void);
+    M(NF "NfUnitySdk", "registerNetflixCallback", "(L" NF "NetflixPluginCallback;)V", nf_register);
 
     /* sign-in: the game asks, the answer is one onUserStateChange event */
-    SM(NF "NfUnitySdk", "checkUserAuth", "(" ACT ")V", nf_check_auth);
-    SM(NF "NfUnitySdk", "checkUserAuth", "(" CTX ")V", nf_check_auth);
-    SM(NF "NfUnitySdk", "checkUserAuth", "(" OBJ ")V", nf_check_auth);
+    M(NF "NfUnitySdk", "checkUserAuth", "(" ACT ")V", nf_check_auth);
+    M(NF "NfUnitySdk", "checkUserAuth", "(" CTX ")V", nf_check_auth);
+    M(NF "NfUnitySdk", "checkUserAuth", "(" OBJ ")V", nf_check_auth);
 
     /* values the managed side reads */
-    SM(NF "NfUnitySdk", "getCrashReporterConfig", "()L" NF "NetflixCrashConfig;", nf_crash);
-    SM(NF "NfUnitySdk", "getCrashReporterConfig", "()" OBJ, nf_crash);
-    SM(NF "NfUnitySdk", "getCurrentPlayer", "()L" PLAYER "PlayerIdentity;", nf_player);
-    SM(NF "NfUnitySdk", "getCurrentPlayer", "()" OBJ, nf_player);
-    SM(NF "NfUnitySdk", "currentPlayer", "()L" PLAYER "PlayerIdentity;", nf_player);
-    SM(NF "NfUnitySdk", "currentPlayer", "()" OBJ, nf_player);
-    SMS(NF "NfUnitySdk", "getUnitySdkVersion", "()Ljava/lang/String;", nf_string, "1.0");
-    SMS(NF "NfUnitySdk", "getNfgSdkVersion", "()Ljava/lang/String;", nf_string, "1.0");
-    SM(NF "NfUnitySdk", "getTestParams", "()Ljava/lang/String;", nf_empty);
+    M(NF "NfUnitySdk", "getCrashReporterConfig", "()L" NF "NetflixCrashConfig;", nf_crash);
+    M(NF "NfUnitySdk", "getCrashReporterConfig", "()" OBJ, nf_crash);
+    M(NF "NfUnitySdk", "getCurrentPlayer", "()L" PLAYER "PlayerIdentity;", nf_player);
+    M(NF "NfUnitySdk", "getCurrentPlayer", "()" OBJ, nf_player);
+    M(NF "NfUnitySdk", "currentPlayer", "()L" PLAYER "PlayerIdentity;", nf_player);
+    M(NF "NfUnitySdk", "currentPlayer", "()" OBJ, nf_player);
+    MUS(NF "NfUnitySdk", "getUnitySdkVersion", "()Ljava/lang/String;", nf_string, "1.0");
+    MUS(NF "NfUnitySdk", "getNfgSdkVersion", "()Ljava/lang/String;", nf_string, "1.0");
+    M(NF "NfUnitySdk", "getTestParams", "()Ljava/lang/String;", nf_empty);
 
     /* the crash config's getters */
     MUS(NF "NetflixCrashConfig", "getGuid", "()Ljava/lang/String;", nf_string, "");
@@ -164,29 +164,29 @@ void up_netflix_register(void)
     MUS(PLAYER "PlayerIdentity", "playerId", "()Ljava/lang/String;", nf_string, PROFILE_ID);
 
     /* the panels, menus, events and telemetry: nothing to show, nowhere to send */
-    SM(NF "NfUnitySdk", "showNetflixAccessButton", "(" ACT ")V", nf_void);
-    SM(NF "NfUnitySdk", "hideNetflixAccessButton", "(" ACT ")V", nf_void);
-    SM(NF "NfUnitySdk", "showNetflixMenu", "(" ACT "I)V", nf_void);
-    SM(NF "NfUnitySdk", "hideNetflixMenu", "(" ACT ")V", nf_void);
-    SM(NF "NfUnitySdk", "showAchievementsPanel", "()V", nf_void);
-    SM(NF "NfUnitySdk", "unlockAchievement", "(Ljava/lang/String;" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getAchievements", "(" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "submitStat", "(Ljava/lang/String;J)V", nf_void);
-    SM(NF "NfUnitySdk", "submitStatNow", "(Ljava/lang/String;J" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getAggregatedStat", "(Ljava/lang/String;" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getLeaderboardInfo", "(Ljava/lang/String;" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getTopEntries", "(Ljava/lang/String;I" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getMoreEntries", "(Ljava/lang/String;Ljava/lang/String;II" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getCurrentPlayerEntry", "(Ljava/lang/String;" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getEntriesAroundCurrentPlayer", "(Ljava/lang/String;I" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "getPlayerIdentities", "([Ljava/lang/String;" OBJ ")V", nf_void);
-    SM(NF "NfUnitySdk", "sendCLEvent", "(Ljava/lang/String;Ljava/lang/String;)V", nf_void);
-    SM(NF "NfUnitySdk", "logToEventSink", "(Ljava/lang/String;Ljava/lang/String;)V", nf_void);
-    SM(NF "NfUnitySdk", "setLocale", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", nf_void);
-    SM(NF "NfUnitySdk", "onDeeplinkReceived", "(Ljava/lang/String;Z)V", nf_void);
-    SM(NF "NfUnitySdk", "onMessagingEvent", "(ILjava/lang/String;)V", nf_void);
-    SM(NF "NfUnitySdk", "onPushToken", "(Ljava/lang/String;)V", nf_void);
-    SM(NF "NfUnitySdk", "logInGameEvent", "(" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "showNetflixAccessButton", "(" ACT ")V", nf_void);
+    M(NF "NfUnitySdk", "hideNetflixAccessButton", "(" ACT ")V", nf_void);
+    M(NF "NfUnitySdk", "showNetflixMenu", "(" ACT "I)V", nf_void);
+    M(NF "NfUnitySdk", "hideNetflixMenu", "(" ACT ")V", nf_void);
+    M(NF "NfUnitySdk", "showAchievementsPanel", "()V", nf_void);
+    M(NF "NfUnitySdk", "unlockAchievement", "(Ljava/lang/String;" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getAchievements", "(" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "submitStat", "(Ljava/lang/String;J)V", nf_void);
+    M(NF "NfUnitySdk", "submitStatNow", "(Ljava/lang/String;J" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getAggregatedStat", "(Ljava/lang/String;" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getLeaderboardInfo", "(Ljava/lang/String;" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getTopEntries", "(Ljava/lang/String;I" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getMoreEntries", "(Ljava/lang/String;Ljava/lang/String;II" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getCurrentPlayerEntry", "(Ljava/lang/String;" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getEntriesAroundCurrentPlayer", "(Ljava/lang/String;I" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "getPlayerIdentities", "([Ljava/lang/String;" OBJ ")V", nf_void);
+    M(NF "NfUnitySdk", "sendCLEvent", "(Ljava/lang/String;Ljava/lang/String;)V", nf_void);
+    M(NF "NfUnitySdk", "logToEventSink", "(Ljava/lang/String;Ljava/lang/String;)V", nf_void);
+    M(NF "NfUnitySdk", "setLocale", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", nf_void);
+    M(NF "NfUnitySdk", "onDeeplinkReceived", "(Ljava/lang/String;Z)V", nf_void);
+    M(NF "NfUnitySdk", "onMessagingEvent", "(ILjava/lang/String;)V", nf_void);
+    M(NF "NfUnitySdk", "onPushToken", "(Ljava/lang/String;)V", nf_void);
+    M(NF "NfUnitySdk", "logInGameEvent", "(" OBJ ")V", nf_void);
     fj_log("netflix shim: init=%d checkUserAuth=%d register=%d crashConfig=%d",
            fj_method_defined(NF "NfUnitySdk", "init", "(" ACT ")V"),
            fj_method_defined(NF "NfUnitySdk", "checkUserAuth", "(" ACT ")V"),
