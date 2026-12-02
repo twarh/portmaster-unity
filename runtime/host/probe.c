@@ -34,13 +34,7 @@ static double pnow(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t)
 
 void probe_init(void)
 {
-    const char *e = getenv("UA_PROBE_JOB");
-    if (!e || !*e) return;
-    p_t0 = 0;
-    p_last = 0;
-    p_enabled = atoi(e);
-    p_state = 1;
-    fprintf(stderr, "[probe] job state probe started (first at %d s)\n", p_enabled);
+    p_state = 1;    // read UA_PROBE_JOB on the first frame (see probe_frame): the value is logged there
 }
 
 static int presolve(void)
@@ -140,8 +134,14 @@ static void probe_run(void)
 void probe_frame(void *user)
 {
     double t;
+    const char *e;
     (void)user;
-    if (!p_enabled || p_state < 0) return;
+    if (p_state != 1) return;
+    e = getenv("UA_PROBE_JOB");
+    if (!e || !*e) { p_state = 0; return; }
+    p_enabled = atoi(e);
+    fprintf(stderr, "[probe] job state probe started (first at %d s)\n", p_enabled);
+    if (p_enabled <= 0) { p_state = 0; return; }
     t = pnow();
     if (!p_t0) p_t0 = t;
     if (t - p_t0 < (double)p_enabled) return;
