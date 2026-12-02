@@ -176,21 +176,24 @@ void methodmap_init(void)
     fprintf(stderr, "[map] UA_METHOD_MAP: %d class(es) to dump\n", mm_count);
 }
 
-// start of the mapping that holds <addr>: a code pointer's offset in its .so is addr - that start,
-// even when the same library is mapped more than once in the process
-static uintptr_t map_base_of(uintptr_t addr)
+// file offset of <addr> in its own .so: addr - (mapping start - mapping's file offset). Taking the
+// mapping start alone is wrong: the executable segment does not start at file offset 0.
+static uintptr_t file_off_of(uintptr_t addr)
 {
     FILE *f = fopen("/proc/self/maps", "r");
     char line[512];
-    uintptr_t base = 0;
+    uintptr_t off = 0;
     if (!f) return 0;
     while (fgets(line, sizeof line, f)) {
-        unsigned long s, e;
-        if (sscanf(line, "%lx-%lx", &s, &e) != 2) continue;
-        if (addr >= (uintptr_t)s && addr < (uintptr_t)e) { base = (uintptr_t)s; break; }
+        unsigned long s, e, fo;
+        if (sscanf(line, "%lx-%lx %*s %lx", &s, &e, &fo) != 3) continue;
+        if (addr >= (uintptr_t)s && addr < (uintptr_t)e) {
+            off = (uintptr_t)fo + (addr - (uintptr_t)s);
+            break;
+        }
     }
     fclose(f);
-    return base;
+    return off;
 }
 
 static void mm_dump_class(void *klass, uintptr_t base, int depth);
@@ -228,7 +231,7 @@ static void mm_dump_class(void *klass, uintptr_t base, int depth)
             int argc = A.mparams ? A.mparams(m) : -1;
             fprintf(stderr, "[map] %*s  %s/%d info=0x%lx code=0x%lx off=0x%lx\n", depth * 2, "", mn, argc,
                     (unsigned long)(uintptr_t)m, (unsigned long)(uintptr_t)code,
-                    code ? (unsigned long)((uintptr_t)code - map_base_of((uintptr_t)code)) : 0UL);
+                    code ? (unsigned long)file_off_of((uintptr_t)code) : 0UL);
             n++;
         }
     }
@@ -322,9 +325,8 @@ static void syms_write(void)
                 void *code = *(void **)m;
                 const char *mn = A.mname ? A.mname(m) : "?";
                 int argc = A.mparams ? A.mparams(m) : -1;
-                uintptr_t base = code ? map_base_of((uintptr_t)code) : 0;
                 fprintf(out, "0x%lx %s\t%s%s%s::%s/%d\n",
-                        code ? (unsigned long)((uintptr_t)code - base) : 0UL, iname,
+                        code ? (unsigned long)file_off_of((uintptr_t)code) : 0UL, iname,
                         ns && *ns ? ns : "", ns && *ns ? "." : "", cn, mn, argc);
                 total++;
             }
