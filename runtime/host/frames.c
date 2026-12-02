@@ -142,6 +142,7 @@ static void screenshot(void)
 static float g_win[MAX_WIN];                 // frame times of the current window (ms)
 static int (*mono_gc_count)(int);
 static int64_t (*mono_heap)(void);
+static int64_t (*gc_used)(void);            // the managed heap in use (Mono, or IL2CPP's own API)
 static double g_t_start;
 
 static int cmp_float(const void *a, const void *b)
@@ -211,11 +212,17 @@ static void on_swap(void *ctx)
         int m = n < MAX_WIN ? n : MAX_WIN;
         qsort(g_win, m, sizeof g_win[0], cmp_float);
         float p99 = g_win[(int)(m * 0.99) < m ? (int)(m * 0.99) : m - 1];
-        if (!mono_gc_count)                   // once Unity has loaded Mono (never loads it here)
+        if (!mono_heap)                       // once the runtime is there (Mono, or IL2CPP's libil2cpp)
         {
             void *h = mono_runtime_lib();
             if (h) { mono_gc_count = (int (*)(int))so_dlsym(h, "mono_gc_collection_count");
-                     mono_heap = (int64_t (*)(void))so_dlsym(h, "mono_gc_get_heap_size"); }
+                     mono_heap = (int64_t (*)(void))so_dlsym(h, "mono_gc_get_heap_size");
+                     gc_used = (int64_t (*)(void))so_dlsym(h, "mono_gc_get_used_size"); }
+            if (!mono_heap) {                 // IL2CPP: il2cpp_gc_get_heap_size / _used_size
+                h = so_dlopen("libil2cpp.so", 0);
+                if (h) { mono_heap = (int64_t (*)(void))so_dlsym(h, "il2cpp_gc_get_heap_size");
+                         gc_used = (int64_t (*)(void))so_dlsym(h, "il2cpp_gc_get_used_size"); }
+            }
         }
         int gc = mono_gc_count ? mono_gc_count(0) : -1;
         long rss_pages = 0;
@@ -226,9 +233,10 @@ static void on_swap(void *ctx)
         if (fbdev_take_stats(&shown_avg, &shown_max, &waited, &queued) > 0)
             snprintf(shown, sizeof shown, ", shown %.1f avg / %.1f worst ms after the swap (%d buffers, queue %.1f, gate %.1f ms a frame)",
                      shown_avg, shown_max, fbdev_buffers(), queued / n, waited / n);
-        fprintf(stderr, "[fps] %.1f fps, frame %.1f avg / %.1f p99 / %.1f worst ms, late %d hitch %d, gc %d heap %lld MB (%d frames, %d total, %.0f s) rss %ld MB%s\n",
+        fprintf(stderr, "[fps] %.1f fps, frame %.1f avg / %.1f p99 / %.1f worst ms, late %d hitch %d, gc %d heap %lld MB used %lld MB (%d frames, %d total, %.0f s) rss %ld MB%s\n",
                 n / sum, 1000 * sum / n, p99, 1000 * worst, late, hitch, gc_prev >= 0 && gc >= 0 ? gc - gc_prev : 0,
-                mono_heap ? (long long)(mono_heap() >> 20) : -1LL, n, total, t - g_t_start, rss_pages * (sysconf(_SC_PAGESIZE) >> 10) >> 10, shown);
+                mono_heap ? (long long)(mono_heap() >> 20) : -1LL,
+                gc_used ? (long long)(gc_used() >> 20) : -1LL, n, total, t - g_t_start, rss_pages * (sysconf(_SC_PAGESIZE) >> 10) >> 10, shown);
         gc_prev = gc;
         t0 = t; sum = 0; worst = 0; n = 0; late = 0; hitch = 0;
     }
