@@ -475,14 +475,13 @@ static SO_ABI int w_loadbankmem(void *sys, const char *buf, int len, unsigned mo
         snprintf(b, sizeof b, "%s/%.*s", g_root, len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1);
         loadbank_fn lb = r_loadbank;
         if (!lb) {
-            void *p = dlsym(RTLD_DEFAULT, "FMOD_Studio_System_LoadBankFile");
-            if (!p) {
-                char s[PATH_MAX];
-                snprintf(s, sizeof s, "%s/libfmodstudio.so", g_libdir);
-                void *h = dlopen(s, RTLD_NOW | RTLD_NOLOAD);
-                if (h) p = dlsym(h, "FMOD_Studio_System_LoadBankFile");
-            }
-            lb = (loadbank_fn)p;
+            // the game never asks for LoadBankFile, so the hook above never saw it: a lookup of that
+            // name (the result is ignored) runs the dlsym hook, which records the real one
+            char s[PATH_MAX];
+            void *h = so_dlopen("libfmodstudio.so", 0);
+            if (!h) { snprintf(s, sizeof s, "%s/libfmodstudio.so", g_libdir); h = so_dlopen(s, 0); }
+            if (h) (void)so_dlsym(h, "FMOD_Studio_System_LoadBankFile");
+            lb = r_loadbank;
         }
         if (!lb) { LOG("FMOD bank stub: %.*s: no LoadBankFile to load it with\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1); }
         else if (!is_file(b)) { LOG("FMOD bank stub: %.*s: %s: no such file\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1, b); }
