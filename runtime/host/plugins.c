@@ -472,7 +472,21 @@ static SO_ABI int w_loadbankmem(void *sys, const char *buf, int len, unsigned mo
 {
     if (buf && len > (int)sizeof BANK_STUB - 1 && !memcmp(buf, BANK_STUB, sizeof BANK_STUB - 1)) {
         char b[PATH_MAX];
-        snprintf(b, sizeof b, "%s/%.*s", g_root, len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1);
+        const char *rel = buf + sizeof BANK_STUB - 1;
+        int rl = len - (int)sizeof BANK_STUB + 1;
+        snprintf(b, sizeof b, "%s/%.*s", g_root, rl, rel);
+        // UA_FMOD_BANKS="A.bank,B.bank": load only these stubs (a test; the rest fail to load as if
+        // the bank were missing). Unset: every stub loads.
+        const char *only = getenv("UA_FMOD_BANKS");
+        if (only && *only) {
+            char m[PATH_MAX];
+            snprintf(m, sizeof m, ",%.*s,", rl, rel);
+            if (!strstr(only, m)) {
+                LOG("FMOD bank stub: skip %.*s (UA_FMOD_BANKS)\n", rl, rel);
+                if (bank) *bank = NULL;
+                return 18;                                                      // FMOD_ERR_FILE_NOTFOUND
+            }
+        }
         loadbank_fn lb = r_loadbank;
         if (!lb) {
             // the game never asks for LoadBankFile, so the hook above never saw it: a lookup of that
@@ -483,9 +497,9 @@ static SO_ABI int w_loadbankmem(void *sys, const char *buf, int len, unsigned mo
             if (h) (void)so_dlsym(h, "FMOD_Studio_System_LoadBankFile");
             lb = r_loadbank;
         }
-        if (!lb) { LOG("FMOD bank stub: %.*s: no LoadBankFile to load it with\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1); }
-        else if (!is_file(b)) { LOG("FMOD bank stub: %.*s: %s: no such file\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1, b); }
-        else { LOG("FMOD bank stub: %.*s -> %s\n", len - (int)sizeof BANK_STUB + 1, buf + sizeof BANK_STUB - 1, b); return lb(sys, b, flags, bank); }
+        if (!lb) { LOG("FMOD bank stub: %.*s: no LoadBankFile to load it with\n", rl, rel); }
+        else if (!is_file(b)) { LOG("FMOD bank stub: %.*s: %s: no such file\n", rl, rel, b); }
+        else { LOG("FMOD bank stub: %.*s -> %s\n", rl, rel, b); return lb(sys, b, flags, bank); }
     }
     return r_loadbankmem(sys, buf, len, mode, flags, bank);
 }
