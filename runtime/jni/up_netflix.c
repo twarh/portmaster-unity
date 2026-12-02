@@ -187,4 +187,9 @@ void up_netflix_register(void)
     SM(NF "NfUnitySdk", "onMessagingEvent", "(ILjava/lang/String;)V", nf_void);
     SM(NF "NfUnitySdk", "onPushToken", "(Ljava/lang/String;)V", nf_void);
     SM(NF "NfUnitySdk", "logInGameEvent", "(" OBJ ")V", nf_void);
+    fj_log("netflix shim: init=%d checkUserAuth=%d register=%d crashConfig=%d",
+           fj_method_defined(NF "NfUnitySdk", "init", "(" ACT ")V"),
+           fj_method_defined(NF "NfUnitySdk", "checkUserAuth", "(" ACT ")V"),
+           fj_method_defined(NF "NfUnitySdk", "registerNetflixCallback", "(L" NF "NetflixPluginCallback;)V"),
+           fj_method_defined(NF "NfUnitySdk", "getCrashReporterConfig", "()" OBJ));
 }
