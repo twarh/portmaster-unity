@@ -32,6 +32,12 @@ static struct {
     void *(*thread_current)(void);
     void *(*obj_class)(void *obj);
     const char *(*class_name)(void *klass);
+    void *(*fields)(void *klass, void **iter);
+    const char *(*field_name)(void *field);
+    size_t (*field_offset)(void *field);
+    void (*field_static_get)(void *field, void *value);
+    void *(*field_type)(void *field);
+    char *(*type_name)(void *type);
 } P;
 
 static void *p_klass;       // resolved once: the manager class
@@ -55,7 +61,10 @@ static int presolve(void)
         !S(assembly_image, "il2cpp_assembly_get_image") || !S(class_from_name, "il2cpp_class_from_name") ||
         !S(method, "il2cpp_class_get_method_from_name") || !S(invoke, "il2cpp_runtime_invoke") ||
         !S(thread_attach, "il2cpp_thread_attach") || !S(thread_current, "il2cpp_thread_current") ||
-        !S(obj_class, "il2cpp_object_get_class") || !S(class_name, "il2cpp_class_get_name")) {
+        !S(obj_class, "il2cpp_object_get_class") || !S(class_name, "il2cpp_class_get_name") ||
+        !S(fields, "il2cpp_class_get_fields") || !S(field_name, "il2cpp_field_get_name") ||
+        !S(field_offset, "il2cpp_field_get_offset") || !S(field_static_get, "il2cpp_field_static_get_value") ||
+        !S(field_type, "il2cpp_field_get_type") || !S(type_name, "il2cpp_type_get_name")) {
         fprintf(stderr, "[probe] libil2cpp lacks the API it needs, off\n");
         p_state = -1;
         return 0;
@@ -99,49 +108,54 @@ static void *call0(void *klass, void *obj, const char *name, const char *what, i
     return r;
 }
 
+static int p_dumped;
+
+static void dump_fields(void *klass, const char *who, int deref_singleton)
+{
+    void *it = NULL, *f;
+    char tbuf[120];
+    int n = 0;
+    while (n < 80 && (f = P.fields(klass, &it)) != NULL) {
+        size_t off = P.field_offset(f);
+        void *t = P.field_type(f);
+        char *tn = t ? P.type_name(t) : NULL;
+        snprintf(tbuf, sizeof tbuf, "%s", tn ? tn : "?");
+        fprintf(stderr, "[probe] %s field %-28s off=0x%zx type=%s\n", who, P.field_name(f), off, tbuf);
+        if (deref_singleton) {
+            /* the value of a static field or a string/int is safe to read; see probe_run */
+            unsigned char v[8] = {0};
+            if (off == (size_t)-1) P.field_static_get(f, v);
+            fprintf(stderr, "[probe] %s   value=%02x%02x%02x%02x%02x%02x%02x%02x\n", who,
+                    v[7], v[6], v[5], v[4], v[3], v[2], v[1], v[0]);
+        }
+        n++;
+    }
+}
+
 static void probe_run(void)
 {
-    void *domain, *mgr, *job;
-    char ns[128], cn[96], *dot;
+    void *domain, *asmbl, *img, *klass;
     const char *cls = getenv("UA_PROBE_CLASS");
-    int bad = 0;
-    long busy, jtype;
+    char ns[128], cn[96], *dot;
 
+    if (p_dumped) return;
+    p_dumped = 1;
     if (!presolve()) return;
     domain = P.domain_get();
     if (!domain) return;
-    if (!P.thread_current()) P.thread_attach(domain);   // the runtime must know this thread before any call
+    if (!P.thread_current()) P.thread_attach(domain);
     if (!cls || !*cls) cls = "Zyklus.Managers.JobManager";
-    if (!p_klass) {
-        void *asmbl;
-        snprintf(ns, sizeof ns, "%s", cls);
-        dot = strrchr(ns, '.');
-        if (!dot) return;
-        *dot = 0;
-        snprintf(cn, sizeof cn, "%s", dot + 1);
-        asmbl = P.assembly_open(domain, "Assembly-CSharp.dll");
-        p_asm = asmbl ? P.assembly_image(asmbl) : NULL;
-        if (!p_asm) { fprintf(stderr, "[probe] no Assembly-CSharp\n"); return; }
-        p_klass = P.class_from_name(p_asm, ns, cn);
-        if (!p_klass) { fprintf(stderr, "[probe] class %s not found\n", cls); return; }
-    }
-    mgr = call0(p_klass, NULL, "get_sSingleton", "get_sSingleton", &bad);
-    if (!mgr) { fprintf(stderr, "[probe] no singleton%s\n", bad ? " (call failed)" : ""); return; }
-    busy = pnum(call0(p_klass, mgr, "CheckIsBusy", "CheckIsBusy", &bad), 1);
-    jtype = pnum(call0(p_klass, mgr, "GetExecutingJobType", "GetExecutingJobType", &bad), 0);
-    job = call0(p_klass, mgr, "GetExecutingJob", "GetExecutingJob", &bad);
-    fprintf(stderr, "[probe] manager=%p busy=%s executing_type=%ld executing_job=%p\n", mgr,
-            busy == LONG_MIN ? "?" : (busy ? "yes" : "no"), jtype, job);
-    if (job) {
-        void *jklass = P.obj_class(job);
-        char text[300];
-        long jt, id;
-        const char *jname = jklass ? P.class_name(jklass) : "?";
-        jt = pnum(call0(jklass, job, "GetJobType", "GetJobType", &bad), 0);
-        id = pnum(call0(jklass, job, "GetJobID", "GetJobID", &bad), 0);
-        pstr(call0(jklass, job, "GetDebugText", "GetDebugText", &bad), text, sizeof text);
-        fprintf(stderr, "[probe] job class=%s type=%ld id=%ld text=\"%s\"\n", jname, jt, id, text);
-    }
+    snprintf(ns, sizeof ns, "%s", cls);
+    dot = strrchr(ns, '.');
+    if (!dot) return;
+    *dot = 0;
+    snprintf(cn, sizeof cn, "%s", dot + 1);
+    asmbl = P.assembly_open(domain, "Assembly-CSharp.dll");
+    img = asmbl ? P.assembly_image(asmbl) : NULL;
+    klass = img ? P.class_from_name(img, ns, cn) : NULL;
+    if (!klass) { fprintf(stderr, "[probe] class %s not found\n", cls); return; }
+    fprintf(stderr, "[probe] class %s fields:\n", cls);
+    dump_fields(klass, "mgr", 0);
 }
 
 void probe_frame(void *user)
