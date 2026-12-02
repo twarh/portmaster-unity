@@ -134,10 +134,11 @@ const so_shim plugstub_eos[] = {
 // (the SWIG exception-callback registration in AppUtilPINVOKE's cctor, reached from a manager's Awake)
 // throws, that Awake aborts and the boot hangs on a loading screen. Android's own libraries cannot run
 // here - they need the Java Firebase SDK - so every entry point of these libraries answers with a
-// pointer to a zeroed block: a handle that is not NULL, a string that is empty, a bool/int that reads
-// as 0. The wrappers' calls then do nothing, which is what a PC build (no Firebase at all) does.
-static char fb_zero[64];
-static void *fb_any(void) { return fb_zero; }
+// fresh zeroed block: a handle that is not NULL, a string that is empty, a bool/int that reads as 0.
+// It comes from calloc because IL2CPP frees a P/Invoke's returned string with free() (the first
+// attempt handed every call one static block and aborted in FirebaseApp_DefaultName_get). A game
+// makes a handful of these calls, so the unused 64 bytes of a handle result do not matter.
+static void *fb_any(void) { return calloc(64, 1); }
 const so_shim plugstub_firebase[] = {
     F("*", fb_any),                 // every name the wrappers ask for (so_loader.c, H_FAKE lookup)
     { NULL, NULL },
