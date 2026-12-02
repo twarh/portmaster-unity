@@ -1734,10 +1734,25 @@ static jboolean FJ_ABI j_IsInstanceOf(JNIEnv *env, jobject obj, jclass cls)
     return r;
 }
 
+/* Some games pass the Java signature of a method with dots in the class names
+   ("(Lcom.unity3d.player.UnityPlayerActivity;)V"), as the C# side writes them; a JNI
+   signature has slashes. Answer either form: a '.' never means anything else in one. */
+static const char *sig_slashes(const char *sig, char *buf, size_t cap)
+{
+    if (!strchr(sig, '.')) return sig;
+    size_t n = strlen(sig);
+    if (n >= cap) return sig;
+    memcpy(buf, sig, n + 1);
+    for (char *p = buf; *p; p++) if (*p == '.') *p = '/';
+    return buf;
+}
+
 static jmethodID get_method(jclass cls, const char *name, const char *sig, int is_static, const char *api)
 {
     fj_class *c = CL(cls);
     if (!c || !name || !sig) { fj_log("%s: bad args (%p, %s, %s)", api, cls, name ? name : "null", sig ? sig : "null"); return NULL; }
+    char sigbuf[512];
+    sig = sig_slashes(sig, sigbuf, sizeof sigbuf);
     LOCK();
     int ctor = !strcmp(name, "<init>");
     fj_method *m = ctor ? method_in(c, name, sig, is_static) : method_find(c, name, sig, is_static, 0);
