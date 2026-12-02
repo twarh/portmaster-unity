@@ -42,7 +42,7 @@ static int presolve(void)
     void *h;
     if (p_state == 2) return 1;
     h = so_dlopen("libil2cpp.so", 4 /* RTLD_NOLOAD */);
-    if (!h) return 0;
+    if (!h) { fprintf(stderr, "[probe] libil2cpp.so not loaded yet\n"); return 0; }
 #define S(f, n) (*(void **)&P.f = so_dlsym(h, n))
     if (!S(domain_get, "il2cpp_domain_get") || !S(assembly_open, "il2cpp_domain_assembly_open") ||
         !S(assembly_image, "il2cpp_assembly_get_image") || !S(class_from_name, "il2cpp_class_from_name") ||
@@ -134,15 +134,16 @@ static void probe_run(void)
 void probe_frame(void *user)
 {
     double t;
-    const char *e;
     (void)user;
-    if (p_state != 1) return;
-    e = getenv("UA_PROBE_JOB");
-    if (!e || !*e) { p_state = 0; return; }
-    p_enabled = atoi(e);
-    p_state = 2;
-    fprintf(stderr, "[probe] job state probe started (first at %d s)\n", p_enabled);
-    if (p_enabled <= 0) { p_state = 0; return; }
+    if (p_state == 0 || p_state < 0) return;
+    if (p_state == 1) {
+        const char *e = getenv("UA_PROBE_JOB");
+        if (!e || !*e) { p_state = 0; return; }
+        p_enabled = atoi(e);
+        p_state = 2;
+        fprintf(stderr, "[probe] job state probe started (first at %d s)\n", p_enabled);
+        if (p_enabled <= 0) { p_state = 0; return; }
+    }
     t = pnow();
     if (!p_t0) p_t0 = t;
     if (t - p_t0 < (double)p_enabled) return;
